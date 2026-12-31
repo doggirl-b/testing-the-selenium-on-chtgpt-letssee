@@ -25,6 +25,89 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def dismiss_blocking_dialogs(page) -> bool:
+    """Dismiss NoteGPT promo dialogs that can cover the Generate Speech button."""
+    for _ in range(4):
+        dialogs = page.locator('[role="dialog"]:visible')
+        try:
+            count = dialogs.count()
+        except Exception:
+            count = 0
+        if not count:
+            return True
+
+        dialog = dialogs.last
+        try:
+            # The promotion is a dismissable modal. Escape is the least invasive path.
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            if not dialog.is_visible():
+                continue
+        except Exception:
+            pass
+
+        try:
+            candidates = dialog.locator('button,[role="button"]')
+            metadata = candidates.evaluate_all("""els => els.map((el, index) => {
+              const r = el.getBoundingClientRect();
+              const d = el.closest('[role="dialog"]')?.getBoundingClientRect();
+              const s = getComputedStyle(el);
+              return {
+                index,
+                x: r.x, y: r.y, width: r.width, height: r.height,
+                relX: d ? r.x - d.x : 0,
+                relY: d ? r.y - d.y : 0,
+                dialogWidth: d ? d.width : 0,
+                dialogHeight: d ? d.height : 0,
+                visible: r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none',
+                label: (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().toLowerCase(),
+                aria: (el.getAttribute('aria-label') || '').toLowerCase(),
+                title: (el.getAttribute('title') || '').toLowerCase(),
+                html: el.innerHTML.slice(0, 500)
+              };
+            })""")
+            close = [
+                item for item in metadata
+                if item["visible"] and (
+                    any(word in item["label"] for word in ("close", "dismiss", "cancel", "no thanks"))
+                    or any(word in item["aria"] + " " + item["title"] for word in ("close", "dismiss", "cancel"))
+                )
+            ]
+            if not close:
+                # NoteGPT's promo has used a small, icon-only button at the dialog's
+                # upper-right edge without an accessible label.
+                close = [
+                    item for item in metadata
+                    if item["visible"]
+                    and item["width"] <= 80 and item["height"] <= 80
+                    and item["relX"] >= item["dialogWidth"] * 0.68
+                    and item["relY"] <= item["dialogHeight"] * 0.38
+                    and not item["label"]
+                ]
+            if close:
+                target = min(
+                    close,
+                    key=lambda item: (
+                        abs((item["relX"] + item["width"] / 2) - item["dialogWidth"] * 0.92)
+                        + abs((item["relY"] + item["height"] / 2) - item["dialogHeight"] * 0.08)
+                    ),
+                )
+                candidates.nth(target["index"]).click(timeout=4000, force=True)
+                page.wait_for_timeout(600)
+                continue
+        except Exception:
+            pass
+
+        # Last resort: click a visible point outside the dialog's content, then Esc.
+        try:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(600)
+        except Exception:
+            pass
+
+    return page.locator('[role="dialog"]:visible').count() == 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--text-file", required=True)
@@ -73,6 +156,8 @@ def main() -> int:
             page.wait_for_timeout(1800)
             dismiss_promotion(page)
             page.wait_for_timeout(700)
+            if not dismiss_blocking_dialogs(page):
+                raise RuntimeError("A blocking NoteGPT promotion dialog remained open after dismissal attempts.")
 
             editor = page.locator(
                 '[contenteditable="true"][data-placeholder="Input or paste text to generate a speech."]'
@@ -106,6 +191,11 @@ def main() -> int:
                 raise RuntimeError("Generate Speech stayed disabled after the chunk was entered.")
 
             print(f"Generating one NoteGPT chunk ({len(text)} characters).")
+            # Re-check immediately before clicking, because NoteGPT can inject
+            # its discounted-plan modal after the editor is filled.
+            if not dismiss_blocking_dialogs(page):
+                raise RuntimeError("A NoteGPT promotion dialog is still intercepting Generate Speech.")
+
             with page.expect_response(
                 lambda response: (
                     urlsplit(response.url).path == "/api/v2/tts/generate"
@@ -113,7 +203,14 @@ def main() -> int:
                 ),
                 timeout=GENERATE_TIMEOUT_MS,
             ) as response_info:
-                button.click(timeout=20_000)
+                try:
+                    button.click(timeout=20_000)
+                except PlaywrightTimeoutError:
+                    # A late promo can appear between the final check and the click.
+                    if dismiss_blocking_dialogs(page):
+                        button.click(timeout=20_000)
+                    else:
+                        raise
 
             api_response = response_info.value
             report["api_status"] = api_response.status
