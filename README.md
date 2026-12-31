@@ -45,3 +45,28 @@ Requires Python 3.10 or newer.
     python scripts/capture_notegpt_tts.py
 
 The sample story can be changed in SAMPLE_TEXT in the Python script. The workflow uses the webpage's own UI and browser session; it does not add an API key or construct a separate TTS request.
+
+## End-to-end chunked audio generation
+
+The full Schopenhauer voiceover is stored in `notegpt/source_script.txt`. The **NoteGPT Chunked TTS Pipeline** divides it into sentence-aligned chunks of at most 1,200 characters. Each chunk is generated in its own GitHub Actions workflow run through NoteGPT's visible UI.
+
+For every chunk run, the pipeline:
+
+1. Enters only that chunk in NoteGPT and clicks **Generate Speech**.
+2. Observes the page-owned `POST /api/v2/tts/generate` response through Playwright, so both XHR and Fetch are captured.
+3. Downloads the exact `data.audio_url` returned by NoteGPT immediately, before its temporary CDN URL expires.
+4. Uploads that WAV as a run-specific artifact and records the successful run ID in `notegpt/pipelines/<session-id>/manifest.json`.
+5. Dispatches the next chunk only after the current WAV and manifest entry are saved.
+
+A failed chunk is automatically retried up to two times. The retry targets only that chunk. Successful chunks are recorded in the manifest and are skipped on duplicate dispatches or recovery runs, so they are not generated again.
+
+When the final chunk succeeds, the pipeline dispatches an assembly run. It downloads the successful chunk artifacts in numeric order, combines them with FFmpeg, and publishes one `complete-audio.wav` file as a GitHub Release asset. The final report and direct release download URL are saved in the session manifest, and the assembled WAV is also uploaded as a workflow artifact.
+
+### Starting or resuming a session
+
+The pipeline starts automatically when its workflow is first added or when one of its listed source/helper files changes on `main`. To start a fresh run later, open **Actions → NoteGPT Chunked TTS Pipeline → Run workflow**, select `chunk`, and leave `session_id` blank. The workflow creates a new session ID and carries it through every subsequent run.
+
+To resume after the automatic retries are exhausted, open the same workflow and use `mode=chunk`, the existing session ID, the failed chunk number, and `retry_count=0`. The manifest preserves earlier successes. To repeat only the final assembly, use `mode=assemble` with the existing session ID.
+
+The pipeline serializes runs so only one NoteGPT chunk request is active at a time. Each chunk WAV artifact is retained for 90 days, and the final Release asset remains available until the Release is deleted.
+
