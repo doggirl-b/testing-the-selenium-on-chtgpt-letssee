@@ -82,4 +82,4 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "[Open the latest screenshot]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/screenshots/elevenlabs-homepage.png)" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Capture metadata: `screenshots/latest.json`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Capture metadata: screenshots/latest.json" >> "$GITHUB_STEP_SUMMARY"
