@@ -1,0 +1,272 @@
+name: NoteGPT Chunked TTS Pipeline
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/notegpt-chunk-pipeline.yml"
+      - "notegpt/source_script.txt"
+      - "scripts/split_notegpt_script.py"
+      - "scripts/prepare_notegpt_pipeline.py"
+      - "scripts/generate_notegpt_chunk.py"
+      - "scripts/record_notegpt_chunk.py"
+      - "scripts/dispatch_notegpt_pipeline.py"
+      - "scripts/assemble_notegpt_audio.py"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Start/resume a chunk, or assemble an already completed session"
+        type: choice
+        options:
+          - chunk
+          - assemble
+        default: chunk
+        required: true
+      session_id:
+        description: "Existing session ID when resuming/assembling; leave blank only to start a new session"
+        type: string
+        default: ""
+        required: false
+      chunk_index:
+        description: "Chunk number to start or resume (1-based)"
+        type: string
+        default: "1"
+        required: false
+      retry_count:
+        description: "Internal retry counter; normally leave as 0"
+        type: string
+        default: "0"
+        required: false
+
+permissions:
+  actions: write
+  contents: write
+
+# One run at a time keeps NoteGPT requests sequential and protects the manifest.
+concurrency:
+  group: notegpt-chunked-tts-global-queue
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  generate_chunk:
+    if: \${{ inputs.mode != 'assemble' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Initialize this workflow run
+        id: init
+        shell: bash
+        run: |
+          SESSION_ID="\${{ inputs.session_id || '' }}"
+          if [[ -z "$SESSION_ID" ]]; then SESSION_ID="$GITHUB_RUN_ID"; fi
+          MODE="\${{ inputs.mode || 'chunk' }}"
+          CHUNK_INDEX="\${{ inputs.chunk_index || '1' }}"
+          RETRY_COUNT="\${{ inputs.retry_count || '0' }}"
+          echo "session_id=$SESSION_ID" >> "$GITHUB_OUTPUT"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "chunk_index=$CHUNK_INDEX" >> "$GITHUB_OUTPUT"
+          echo "retry_count=$RETRY_COUNT" >> "$GITHUB_OUTPUT"
+          echo "Starting session $SESSION_ID, mode $MODE, chunk $CHUNK_INDEX, retry $RETRY_COUNT."
+
+      - name: Split script and prepare requested chunk
+        id: prepare
+        run: |
+          python scripts/prepare_notegpt_pipeline.py \
+            --source notegpt/source_script.txt \
+            --session-id "\${{ steps.init.outputs.session_id }}" \
+            --chunk-index "\${{ steps.init.outputs.chunk_index }}" \
+            --max-chars 1200 \
+            --output-dir build/chunks \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Generate this chunk in NoteGPT and download its WAV
+        if: \${{ steps.prepare.outputs.already_done != 'true' }}
+        run: |
+          python scripts/generate_notegpt_chunk.py \
+            --text-file "\${{ steps.prepare.outputs.chunk_file }}" \
+            --output-dir build/chunk-output
+
+      - name: Upload this run's chunk and diagnostics
+        if: \${{ always() && steps.prepare.outputs.already_done != 'true' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: \${{ steps.prepare.outputs.artifact_name || format('notegpt-{0}-chunk-{1}-debug', steps.init.outputs.session_id, steps.init.outputs.chunk_index) }}
+          path: build/chunk-output/
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Rebase manifest update on the latest main
+        if: \${{ success() && steps.prepare.outputs.already_done != 'true' }}
+        run: |
+          git fetch origin main
+          git rebase origin/main
+
+      - name: Record this successful chunk
+        id: record
+        if: \${{ success() && steps.prepare.outputs.already_done != 'true' }}
+        run: |
+          python scripts/record_notegpt_chunk.py \
+            --manifest "\${{ steps.prepare.outputs.manifest_path }}" \
+            --report build/chunk-output/report.json \
+            --session-id "\${{ steps.init.outputs.session_id }}" \
+            --chunk-index "\${{ steps.init.outputs.chunk_index }}" \
+            --total-chunks "\${{ steps.prepare.outputs.total_chunks }}" \
+            --source-sha256 "\${{ steps.prepare.outputs.source_sha256 }}" \
+            --run-id "$GITHUB_RUN_ID" \
+            --artifact-name "\${{ steps.prepare.outputs.artifact_name }}" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Commit successful chunk state
+        if: \${{ success() && steps.record.outputs.recorded == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "\${{ steps.prepare.outputs.manifest_path }}"
+          if git diff --cached --quiet; then
+            echo "Manifest already current."
+          else
+            git commit -m "Record NoteGPT chunk \${{ steps.init.outputs.chunk_index }} success"
+            git push origin HEAD:main
+          fi
+
+      - name: Dispatch the next chunk or final assembly
+        if: \${{ success() }}
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          CURRENT="\${{ steps.init.outputs.chunk_index }}"
+          TOTAL="\${{ steps.prepare.outputs.total_chunks }}"
+          NEXT=$((CURRENT + 1))
+          if [[ "$NEXT" -le "$TOTAL" ]]; then
+            python scripts/dispatch_notegpt_pipeline.py \
+              --mode chunk \
+              --session-id "\${{ steps.init.outputs.session_id }}" \
+              --chunk-index "$NEXT" \
+              --retry-count 0
+            echo "Next: chunk $NEXT of $TOTAL."
+          else
+            python scripts/dispatch_notegpt_pipeline.py \
+              --mode assemble \
+              --session-id "\${{ steps.init.outputs.session_id }}"
+            echo "All $TOTAL chunks succeeded; final assembly was dispatched."
+          fi
+
+      - name: Retry only this failed chunk
+        if: \${{ failure() && steps.init.outputs.mode == 'chunk' && fromJSON(steps.init.outputs.retry_count || '0') < 2 }}
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          RETRY=$(( \${{ steps.init.outputs.retry_count || '0' }} + 1 ))
+          echo "Retrying only chunk \${{ steps.init.outputs.chunk_index }} (retry $RETRY of 2)."
+          python scripts/dispatch_notegpt_pipeline.py \
+            --mode chunk \
+            --session-id "\${{ steps.init.outputs.session_id }}" \
+            --chunk-index "\${{ steps.init.outputs.chunk_index }}" \
+            --retry-count "$RETRY"
+
+      - name: Explain manual recovery when retries are exhausted
+        if: \${{ failure() && steps.init.outputs.mode == 'chunk' && fromJSON(steps.init.outputs.retry_count || '0') >= 2 }}
+        run: |
+          {
+            echo "## Chunk needs manual recovery"
+            echo ""
+            echo "Session: \`\${{ steps.init.outputs.session_id }}\`"
+            echo "Chunk: \`\${{ steps.init.outputs.chunk_index }}\`"
+            echo ""
+            echo "The automatic retries are exhausted. Re-run this workflow with mode=chunk, the same session ID and chunk index, and retry_count=0. Previously completed chunks remain recorded and will not be regenerated."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Add chunk status to summary
+        if: \${{ always() }}
+        run: |
+          {
+            echo "## NoteGPT chunk pipeline"
+            echo ""
+            echo "- Session: \`\${{ steps.init.outputs.session_id }}\`"
+            echo "- Requested chunk: \`\${{ steps.init.outputs.chunk_index }}\`"
+            echo "- Total chunks: \`\${{ steps.prepare.outputs.total_chunks || 'not calculated' }}\`"
+            echo "- Already complete before this run: \`\${{ steps.prepare.outputs.already_done || 'unknown' }}\`"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  assemble_audio:
+    if: \${{ inputs.mode == 'assemble' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -n 1
+
+      - name: Download successful chunk artifacts and assemble the final WAV
+        id: assemble
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          SESSION_ID="\${{ inputs.session_id || '' }}"
+          if [[ -z "$SESSION_ID" ]]; then
+            echo "session_id is required when mode=assemble." >&2
+            exit 2
+          fi
+          python scripts/assemble_notegpt_audio.py \
+            --session-id "$SESSION_ID" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Upload complete audio artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: notegpt-\${{ inputs.session_id }}-complete-audio
+          path: build/final/complete-audio.wav
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Commit final assembly report
+        run: |
+          git fetch origin main
+          git rebase origin/main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "notegpt/pipelines/\${{ inputs.session_id }}/manifest.json"
+          git add "notegpt/pipelines/\${{ inputs.session_id }}/final_report.json"
+          git commit -m "Save completed NoteGPT audio assembly"
+          git push origin HEAD:main
+
+      - name: Publish final direct download link
+        run: |
+          {
+            echo "## NoteGPT complete audio"
+            echo ""
+            echo "**Chunks assembled:** \${{ steps.assemble.outputs.chunk_count }}"
+            echo ""
+            echo "**Duration:** \${{ steps.assemble.outputs.duration_seconds }} seconds"
+            echo ""
+            echo "[Download complete WAV](\${{ steps.assemble.outputs.audio_url }})"
+            echo ""
+            echo "The WAV is also attached to this workflow run as an artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
