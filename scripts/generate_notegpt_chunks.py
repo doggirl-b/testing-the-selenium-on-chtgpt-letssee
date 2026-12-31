@@ -179,14 +179,22 @@ def is_non_retryable(report: dict[str, Any]) -> tuple[bool, str]:
 
     response = report.get("generation_response") or {}
     status = response.get("status")
-    message = str(response.get("api_message") or "").lower()
+    status_fields = response.get("status_fields") or {}
+    message = " ".join(
+        str(value or "")
+        for value in (
+            response.get("api_message"),
+            status_fields.get("message"),
+            report.get("conclusion"),
+        )
+    ).lower()
     error = str(report.get("error") or "").lower()
 
     if status in (401, 403, 402, 429):
         return True, f"NoteGPT returned HTTP {status}; access/quota/rate-limit responses are not retried."
     if any(term in message or term in error for term in (
-        "quota", "sign in", "sign-in", "unusual activity", "too many requests",
-        "forbidden", "unauthorized", "not allowed",
+        "quota", "sign in", "sign-in", "please login", "please log in", "login in and try again",
+        "unusual activity", "too many requests", "forbidden", "unauthorized", "not allowed",
     )):
         return True, "The response indicates an access, quota, or anti-abuse gate."
     if status is not None and 400 <= int(status) < 500:
@@ -220,7 +228,8 @@ def update_manifest(manifest: dict[str, Any]) -> None:
         "|---:|---:|---|---:|---:|",
     ]
     for item in manifest["chunks"]:
-        duration = item.get("audio", {}).get("duration_seconds")
+        audio = item.get("audio") or {}
+        duration = audio.get("duration_seconds")
         rows.append(
             f"| {item['index']} | {item['characters']} | {item['status']} "
             f"| {item['attempts']} | {duration if duration is not None else 'n/a'} |"
@@ -241,6 +250,42 @@ def update_manifest(manifest: dict[str, Any]) -> None:
     if manifest.get("failure"):
         rows += ["", "## Failure", "", manifest["failure"]]
     (OUT / "report.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def reusable_chunk(index: int, chunk: str, previous_manifest: dict[str, Any]) -> dict[str, Any] | None:
+    previous_chunks = previous_manifest.get("chunks") or []
+    chunk_hash = hashlib.sha256(chunk.encode("utf-8")).hexdigest()
+    previous = next(
+        (
+            item for item in previous_chunks
+            if item.get("index") == index
+            and item.get("sha256") == chunk_hash
+            and item.get("status") == "success"
+        ),
+        None,
+    )
+    if not previous:
+        return None
+
+    audio_file = previous.get("audio_file")
+    if not audio_file:
+        return None
+    path = Path(audio_file)
+    if not path.exists():
+        return None
+    try:
+        audio_info = probe_audio(path)
+    except Exception:
+        return None
+
+    print(f"Reusing previously validated chunk {index}; no new NoteGPT request needed.")
+    return {
+        **previous,
+        "status": "success",
+        "attempts": 0,
+        "audio": audio_info,
+        "audio_file": str(path),
+    }
 
 
 def run_one_chunk(index: int, chunk: str) -> dict[str, Any]:
@@ -400,6 +445,14 @@ def main() -> int:
     global TOTAL_CHUNKS
     TOTAL_CHUNKS = len(chunks)
 
+    previous_manifest: dict[str, Any] = {}
+    previous_manifest_path = OUT / "manifest.json"
+    if previous_manifest_path.exists():
+        try:
+            previous_manifest = json.loads(previous_manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            previous_manifest = {}
+
     manifest: dict[str, Any] = {
         "status": "running",
         "source_file": str(SOURCE),
@@ -423,7 +476,9 @@ def main() -> int:
     )
 
     for index, chunk in enumerate(chunks, start=1):
-        result = run_one_chunk(index, chunk)
+        result = reusable_chunk(index, chunk, previous_manifest)
+        if result is None:
+            result = run_one_chunk(index, chunk)
         manifest["chunks"].append(result)
         update_manifest(manifest)
 
