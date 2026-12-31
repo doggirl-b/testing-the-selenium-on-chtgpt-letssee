@@ -2,11 +2,6 @@ name: NoteGPT Text-to-Speech Diagnostic
 
 on:
   workflow_dispatch:
-    inputs:
-      script_text_b64:
-        description: "Paste the Base64 UTF-8 narration file content. This preserves line breaks; decoded text is not written to reports or committed."
-        required: true
-        type: string
 
 permissions:
   contents: read
