@@ -73,6 +73,9 @@ jobs:
         shell: bash
         run: |
           SESSION_ID="${{ inputs.session_id || '' }}"
+          if [[ -z "$SESSION_ID" && "$GITHUB_EVENT_NAME" == "push" && -f notegpt/active_session.txt ]]; then
+            SESSION_ID="$(tr -d '[:space:]' < notegpt/active_session.txt)"
+          fi
           if [[ -z "$SESSION_ID" ]]; then SESSION_ID="$GITHUB_RUN_ID"; fi
           MODE="${{ inputs.mode || 'chunk' }}"
           CHUNK_INDEX="${{ inputs.chunk_index || '1' }}"
