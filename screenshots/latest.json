@@ -1,20 +1,35 @@
 {
   "requested_url": "https://elevenlabs.io/",
-  "final_url": "https://elevenlabs.io/",
-  "page_title": "Free AI Voice Generator & Voice Agents Platform | ElevenLabs",
-  "http_status": 200,
-  "captured_at_utc": "2026-12-31T07:09:33.778673+00:00",
+  "browser": "Chromium (headless)",
   "viewport": {
     "width": 1440,
     "height": 1200
   },
-  "browser": "Chromium (headless)",
+  "captured_at_utc": "2026-12-31T07:26:09.506052+00:00",
   "homepage_screenshot": "screenshots/elevenlabs-homepage.png",
-  "interaction": {
-    "action": "click tab",
-    "role": "tab",
-    "accessible_name": "Text to Speech",
-    "selected": true,
-    "screenshot": "screenshots/elevenlabs-text-to-speech.png"
+  "text_to_speech_screenshot": "screenshots/elevenlabs-text-to-speech.png",
+  "play_screenshot": "screenshots/elevenlabs-text-to-speech-played.png",
+  "audio_file": "audio/elevenlabs-play.mp3",
+  "error": "The TTS stream returned HTTP 401: {\"detail\":{\"status\":\"detected_unusual_activity\",\"message\":\"Unusual activity has been detected on your account, so Free Tier access has been disabled. This can be triggered by using a proxy or VPN, or by creating multiple free accounts. Please upgrade to a paid subscription to continue.\"}}",
+  "observed_tts_requests": [
+    {
+      "method": "POST",
+      "url": "https://api.elevenlabs.io/v1/text-to-speech/NOpBlnGInO9m6vDvFkFC/stream/with-timestamps/anonymous"
+    }
+  ],
+  "network_capture": {
+    "matched": true,
+    "method": "POST",
+    "url": "https://api.elevenlabs.io/v1/text-to-speech/NOpBlnGInO9m6vDvFkFC/stream/with-timestamps/anonymous",
+    "http_status": 401,
+    "content_type": "application/json",
+    "request_header_presence": {
+      "authorization": false,
+      "xi-api-key": false,
+      "cookie": false,
+      "origin": false,
+      "referer": true
+    },
+    "response_error_body": "{\"detail\":{\"status\":\"detected_unusual_activity\",\"message\":\"Unusual activity has been detected on your account, so Free Tier access has been disabled. This can be triggered by using a proxy or VPN, or by creating multiple free accounts. Please upgrade to a paid subscription to continue.\"}}"
   }
 }
