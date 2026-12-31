@@ -64,7 +64,7 @@ When the final chunk succeeds, the pipeline dispatches an assembly run. It downl
 
 ### Starting or resuming a session
 
-The pipeline starts automatically when its workflow is first added or when one of its listed source/helper files changes on `main`. To start a fresh run later, open **Actions → NoteGPT Chunked TTS Pipeline → Run workflow**, select `chunk`, and leave `session_id` blank. The workflow creates a new session ID and carries it through every subsequent run.
+The pipeline starts automatically when its workflow is added/updated or when `notegpt/source_script.txt` changes on `main`. To start a fresh run later, open **Actions → NoteGPT Chunked TTS Pipeline → Run workflow**, select `chunk`, and leave `session_id` blank. The workflow creates a new session ID and carries it through every subsequent run.
 
 To resume after the automatic retries are exhausted, open the same workflow and use `mode=chunk`, the existing session ID, the failed chunk number, and `retry_count=0`. The manifest preserves earlier successes. To repeat only the final assembly, use `mode=assemble` with the existing session ID.
 
