@@ -19,7 +19,7 @@ A GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs
 5. It looks for the sentinel phrase `You can cut this sentence.` in the alignment data. When found, it applies the same approximate MP3 trim and 150 ms padding as the supplied Tampermonkey script. When the phrase or alignment is absent, it keeps the complete audio.
 6. It saves the reconstructed MP3 and metadata, including the matched request path, response status, chunk counts, and trim details.
 
-The query string is omitted from the stored request URL to avoid persisting request tokens. Request bodies and generated text are not stored.
+The query string is omitted from the stored request URL to avoid persisting request tokens. Request bodies and generated text are not stored. If you configure the optional `ELEVENLABS_API_KEY` repository secret, the workflow adds it only to the matching ElevenLabs TTS API request. Secret values are never written to logs or metadata. When a request fails, the response error body and whether authentication-related headers were present are saved for diagnosis.
 
 ## Run it
 

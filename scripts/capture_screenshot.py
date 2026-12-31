@@ -25,17 +25,28 @@ METADATA_PATH = SCREENSHOT_DIR / "latest.json"
 
 VIEWPORT = {"width": 1440, "height": 1200}
 REQUEST_TIMEOUT_MS = 180_000
+ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
 SENTINEL = "You can cut this sentence."
 PADDING_MS = 150
 
 
-def is_tts_stream_response(response) -> bool:
+def is_tts_stream_url(url: str) -> bool:
     """Match the same TTS stream endpoint identified by the Tampermonkey script."""
-    url = response.url
     return (
         "/v1/text-to-speech/" in url
         and "/stream/with-timestamps/" in url
     )
+
+
+def is_tts_stream_response(response) -> bool:
+    return is_tts_stream_url(response.url)
+
+
+def attach_optional_api_key(route) -> None:
+    """Use the repository secret only for the matching ElevenLabs API request."""
+    headers = dict(route.request.headers)
+    headers["xi-api-key"] = ELEVENLABS_API_KEY
+    route.continue_(headers=headers)
 
 
 def sanitized_request_url(url: str) -> str:
@@ -188,6 +199,8 @@ def main() -> int:
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
     request_events: list[dict] = []
+    tts_response = None
+    response_body = None
     base_metadata = {
         "requested_url": TARGET_URL,
         "browser": "Chromium (headless)",
@@ -207,6 +220,9 @@ def main() -> int:
             locale="en-US",
             color_scheme="light",
         )
+
+        if ELEVENLABS_API_KEY:
+            page.route("https://api.elevenlabs.io/**", attach_optional_api_key)
 
         page.on(
             "request",
@@ -291,14 +307,16 @@ def main() -> int:
                 tts_response.status,
                 sanitized_request_url(tts_response.url),
             )
-            if not tts_response.ok:
-                raise RuntimeError(
-                    f"The TTS stream returned HTTP {tts_response.status}."
-                )
 
-            # body() waits for the streamed response to finish, so all JSON/audio
-            # chunks are collected before reconstruction begins.
+            # body() waits for the streamed response to finish, including error
+            # payloads, so diagnostics can distinguish missing credentials,
+            # invalid voice IDs, and other API-side failures.
             response_body = tts_response.body()
+            if not tts_response.ok:
+                error_body = response_body.decode("utf-8", errors="replace")[:2000]
+                raise RuntimeError(
+                    f"The TTS stream returned HTTP {tts_response.status}: {error_body}"
+                )
             chunks = parse_stream_chunks(response_body)
             merged_audio, audio_chunk_count = merge_audio_chunks(chunks)
             cut_ms = find_sentinel_end_ms(chunks)
@@ -324,6 +342,10 @@ def main() -> int:
                     "content_type": tts_response.headers.get("content-type"),
                     "response_bytes": len(response_body),
                     "request_count": len(request_events),
+                    "request_header_presence": {
+                        name: name in tts_response.request.headers
+                        for name in ("authorization", "xi-api-key", "cookie", "origin", "referer")
+                    },
                 },
                 "audio": {
                     "response_chunks": len(chunks),
@@ -350,6 +372,23 @@ def main() -> int:
                 "observed_tts_requests": request_events,
                 "captured_at_utc": datetime.now(timezone.utc).isoformat(),
             }
+            if tts_response is not None:
+                request_headers = tts_response.request.headers
+                error_metadata["network_capture"] = {
+                    "matched": True,
+                    "method": tts_response.request.method,
+                    "url": sanitized_request_url(tts_response.url),
+                    "http_status": tts_response.status,
+                    "content_type": tts_response.headers.get("content-type"),
+                    "request_header_presence": {
+                        name: name in request_headers
+                        for name in ("authorization", "xi-api-key", "cookie", "origin", "referer")
+                    },
+                    "response_error_body": (
+                        response_body.decode("utf-8", errors="replace")[:2000]
+                        if response_body is not None else None
+                    ),
+                }
             try:
                 if page.url and page.url != "about:blank":
                     page.screenshot(
