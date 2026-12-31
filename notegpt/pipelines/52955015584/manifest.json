@@ -127,10 +127,42 @@
       "completed_at_utc": "2026-12-31T11:35:50.464280+00:00"
     }
   },
-  "status": "running",
-  "updated_at_utc": "2026-12-31T11:35:50.464292+00:00",
+  "status": "complete",
+  "updated_at_utc": "2026-12-31T11:36:56.119994+00:00",
   "notes": [
     "Chunk 1's NoteGPT response was HTTP 200/code 100000 and the returned WAV was downloaded and validated.",
     "The original workflow run later failed during Playwright cleanup; its WAV artifact is preserved and recorded as successful so recovery skips regenerating chunk 1."
-  ]
+  ],
+  "completed_at_utc": "2026-12-31T11:36:56.119994+00:00",
+  "final_audio": {
+    "file": "complete-audio.wav",
+    "url": "https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/releases/download/notegpt-audio-52955015584/complete-audio.wav",
+    "bytes": 56807498,
+    "duration_seconds": 644.075,
+    "streams": [
+      {
+        "codec_name": "pcm_s16le",
+        "sample_rate": "44100",
+        "channels": 1
+      }
+    ],
+    "sample_rate_hz": 44100,
+    "channels": 1,
+    "codec": "pcm_s16le"
+  },
+  "assembly": {
+    "method": "FFmpeg concat filter; 44.1 kHz mono PCM WAV",
+    "chunk_order": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ]
+  }
 }
