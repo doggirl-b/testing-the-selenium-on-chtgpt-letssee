@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,7 +27,7 @@ INPUT_SHOT = OUT / "before-generate.png"
 RESULT_SHOT = OUT / "after-generate.png"
 JSON_REPORT = OUT / "latest.json"
 TEXT_REPORT = OUT / "report.md"
-GENERATE_TIMEOUT_MS = 300_000
+GENERATE_TIMEOUT_MS = 60_000
 MEDIA_WAIT_MS = 15_000
 MAX_MEDIA_BYTES = 64 * 1024 * 1024
 
@@ -259,6 +260,17 @@ def read_character_counter(page) -> str | None:
         return Number(parts[1]) === 100000;
       }) || matches[0] || null;
     }""")
+
+
+def sign_in_prompt_visible(page) -> bool:
+    """Treat NoteGPT's free-quota sign-in gate as an immediate hard failure."""
+    prompt = page.get_by_text(
+        re.compile(r"Sign\s*In\s+to\s+get\s+\d+\s+free\s+quotas\s+per\s+month", re.I)
+    ).first
+    try:
+        return prompt.count() > 0 and prompt.is_visible()
+    except Exception:
+        return False
 
 
 def visible_controls(page) -> list[dict]:
@@ -494,16 +506,26 @@ def main() -> int:
                     + json.dumps(data["visible_controls_at_failure"][:30])
                 )
             print("Clicking Generate Speech; waiting for the browser POST response (Fetch or XHR)…")
-            with page.expect_response(
-                lambda response: (
-                    urlsplit(response.url).path == "/api/v2/tts/generate"
-                    and response.request.method.upper() == "POST"
-                ),
-                timeout=GENERATE_TIMEOUT_MS,
-            ) as response_info:
-                button.click(timeout=20_000)
-
-            api_response = response_info.value
+            response_start = len(tts_api_responses)
+            button.click(timeout=20_000)
+            deadline = time.monotonic() + 60
+            api_response = None
+            while time.monotonic() < deadline:
+                if sign_in_prompt_visible(page):
+                    data["sign_in_prompt_visible"] = True
+                    data["conclusion"] = (
+                        "NoteGPT displayed its sign-in/free-quota prompt immediately after Generate Speech. "
+                        "This attempt is a failure; the workflow stopped without waiting for an API timeout."
+                    )
+                    raise RuntimeError("NoteGPT sign-in/free-quota prompt appeared; stopping immediately.")
+                if len(tts_api_responses) > response_start:
+                    api_response = tts_api_responses[response_start]
+                    break
+                page.wait_for_timeout(200)
+            if api_response is None:
+                raise TimeoutError(
+                    "No NoteGPT generation response arrived within 60 seconds, and no sign-in prompt was visible."
+                )
             response_bytes = api_response.body()
             raw_body = response_bytes.decode("utf-8-sig", errors="replace")
 
