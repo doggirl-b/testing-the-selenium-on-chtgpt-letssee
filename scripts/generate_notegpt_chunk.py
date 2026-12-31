@@ -203,10 +203,6 @@ def main() -> int:
         report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"Chunk generation failed: {exc}", file=sys.stderr)
         raise
-    finally:
-        if browser:
-            browser.close()
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
