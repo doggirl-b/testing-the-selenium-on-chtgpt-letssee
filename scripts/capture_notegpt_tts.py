@@ -372,7 +372,27 @@ def main() -> int:
     media_responses=[]; failed_media=[]; tts_api_responses=[]
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
-        page=browser.new_page(viewport={"width":1440,"height":1200},locale="en-US",color_scheme="light")
+        storage_state = None
+        storage_state_b64 = os.getenv("NOTEGPT_STORAGE_STATE_B64")
+        if storage_state_b64:
+            try:
+                storage_state = json.loads(
+                    base64.b64decode(storage_state_b64, validate=True).decode("utf-8")
+                )
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError("NOTEGPT_STORAGE_STATE_B64 must contain Base64-encoded Playwright storage-state JSON.") from exc
+            if not isinstance(storage_state, dict):
+                raise ValueError("Playwright storage state must be a JSON object.")
+
+        context_options = {
+            "viewport": {"width": 1440, "height": 1200},
+            "locale": "en-US",
+            "color_scheme": "light",
+        }
+        if storage_state is not None:
+            context_options["storage_state"] = storage_state
+        context = browser.new_context(**context_options)
+        page = context.new_page()
         def on_response(response):
             try:
                 ct=response.headers.get("content-type","").lower(); path=urlsplit(response.url).path.lower()
