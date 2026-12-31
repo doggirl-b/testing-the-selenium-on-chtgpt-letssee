@@ -1,0 +1,79 @@
+name: NoteGPT Guest Character Ladder
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_characters:
+        description: "Highest length to test. Attempts run at 500-character steps, stopping at the first sign-in prompt."
+        required: true
+        default: "5000"
+        type: choice
+        options:
+          - "1000"
+          - "2000"
+          - "3000"
+          - "4000"
+          - "5000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notegpt-guest-length-ladder
+  cancel-in-progress: false
+
+jobs:
+  ladder:
+    name: Test NoteGPT guest character threshold
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_URL: https://notegpt.io/text-to-speech
+      MAX_CHARS: ${{ inputs.max_characters }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Validate Python syntax
+        run: |
+          python -m py_compile scripts/capture_notegpt_tts.py
+          python -m py_compile scripts/test_notegpt_length_ladder.py
+
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run sequential character ladder
+        run: python scripts/test_notegpt_length_ladder.py
+
+      - name: Upload ladder report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: notegpt-character-ladder
+          path: notegpt/length-ladder/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Add summary
+        if: always()
+        run: |
+          echo "## NoteGPT guest character ladder" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f notegpt/length-ladder/report.md ]; then
+            cat notegpt/length-ladder/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No report was produced. Check the ladder step logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
