@@ -43,10 +43,13 @@ def is_tts_stream_response(response) -> bool:
 
 
 def attach_optional_api_key(route) -> None:
-    """Use the repository secret only for the matching ElevenLabs API request."""
-    headers = dict(route.request.headers)
-    headers["xi-api-key"] = ELEVENLABS_API_KEY
-    route.continue_(headers=headers)
+    """Use the repository secret only for the matching ElevenLabs TTS request."""
+    if is_tts_stream_url(route.request.url):
+        headers = dict(route.request.headers)
+        headers["xi-api-key"] = ELEVENLABS_API_KEY
+        route.continue_(headers=headers)
+    else:
+        route.continue_()
 
 
 def sanitized_request_url(url: str) -> str:
