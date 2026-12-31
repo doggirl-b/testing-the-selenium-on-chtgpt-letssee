@@ -113,10 +113,22 @@
       "audio_sha256": "ad3586fc1de3f317f585963caf53f320066e9ed15524363a6bd275f9129c1ecf",
       "duration_seconds": 68.925,
       "completed_at_utc": "2026-12-31T11:32:00.155944+00:00"
+    },
+    "10": {
+      "status": "success",
+      "chunk_index": 10,
+      "run_id": 52956920960,
+      "artifact_name": "notegpt-52955015584-chunk-0010",
+      "audio_file": "chunk.wav",
+      "audio_url": "https://cdn.ng-resource.com/tmp/resource/notegpt/speech/2026/12/31/17b43ad3-8ae2-4a51-8230-9167aa8c2fd1-1798716946.wav",
+      "audio_bytes": 337244,
+      "audio_sha256": "46c6d30ada5d7a8dc837f17f472ee43e34695e5c1484b8a057dd40f2231af52f",
+      "duration_seconds": 7.025,
+      "completed_at_utc": "2026-12-31T11:35:50.464280+00:00"
     }
   },
   "status": "running",
-  "updated_at_utc": "2026-12-31T11:32:00.155955+00:00",
+  "updated_at_utc": "2026-12-31T11:35:50.464292+00:00",
   "notes": [
     "Chunk 1's NoteGPT response was HTTP 200/code 100000 and the returned WAV was downloaded and validated.",
     "The original workflow run later failed during Playwright cleanup; its WAV artifact is preserved and recorded as successful so recovery skips regenerating chunk 1."
