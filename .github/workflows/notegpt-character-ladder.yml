@@ -11,8 +11,12 @@ on:
       - "requirements.txt"
   workflow_dispatch:
     inputs:
+      script_text_b64:
+        description: "Paste the prepared Base64 narration input file contents. The test uses successive prefixes of this script."
+        required: true
+        type: string
       max_characters:
-        description: "Highest length to test. Attempts run at 500-character steps, stopping at the first sign-in prompt."
+        description: "Highest prefix length to test. Attempts run at 500-character steps, stopping at the first sign-in prompt."
         required: true
         default: "1500"
         type: choice
@@ -63,6 +67,7 @@ jobs:
     env:
       TARGET_URL: https://notegpt.io/text-to-speech
       MAX_CHARS: ${{ inputs.max_characters }}
+      NOTEGPT_INPUT_TEXT_B64: ${{ inputs.script_text_b64 }}
 
     steps:
       - name: Check out repository
