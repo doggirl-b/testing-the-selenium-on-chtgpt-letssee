@@ -34,10 +34,10 @@ The local fallback uses a small synthetic sample if NOTEGPT_INPUT_TEXT is not se
 
 ## Find the guest character threshold
 
-Use the separate [NoteGPT Guest Character Ladder workflow](https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/actions/workflows/notegpt-character-ladder.yml) to test synthetic inputs at 500, 1,000, 1,500 characters, and so on.
+Use the separate [NoteGPT Guest Character Ladder workflow](https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/actions/workflows/notegpt-character-ladder.yml) to test synthetic inputs at 500, 1,000, and 1,500 characters.
 
 - All attempts run sequentially in one job, one browser context, and one runner network route. No IP rotation or parallel matrix is used.
-- The first pass is capped at 5,000 characters (10 possible attempts). Choose a lower maximum from the workflow input when appropriate.
+- The conservative first pass is capped at 1,500 characters (three possible generation attempts). The official quota policy lists 5 Basic Quotas per Text-to-Speech use on the Free Plan, while NoteGPT says free accounts receive 15 quotas monthly. A signed-in account with all 15 quotas unused would therefore cover at most three TTS uses; other feature usage can reduce that number.
 - If the "Sign In to get ... free quotas per month" prompt appears, the script records that size as a failure immediately and stops. It does not wait for the TTS API timeout and does not retry.
 - A size counts as successful only when the actual request contains the expected number of characters and NoteGPT returns application code 100000 plus an audio URL.
 - Every successful generation may consume a TTS quota. Use this ladder only when you are comfortable making up to the selected number of generation attempts.
