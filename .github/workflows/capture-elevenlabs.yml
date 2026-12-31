@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: elevenlabs-homepage-screenshot
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   capture:
