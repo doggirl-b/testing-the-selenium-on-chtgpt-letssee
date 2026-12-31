@@ -1,6 +1,6 @@
 # NoteGPT Text-to-Speech Diagnostic
 
-A GitHub Actions workflow that opens NoteGPT Text to Speech in headless Chromium, enters a sample story in the page's text editor, clicks Generate Speech, and reports how the generation response and resulting audio are delivered.
+A GitHub Actions workflow that opens NoteGPT Text to Speech in headless Chromium, enters a controlled test payload into the page's text editor, clicks Generate Speech, and reports whether the maximum character-length request generated audio successfully.
 
 ## What the workflow does
 
