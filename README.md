@@ -7,7 +7,7 @@ A GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs
 - [Homepage screenshot](screenshots/elevenlabs-homepage.png)
 - [Text to Speech tab screenshot](screenshots/elevenlabs-text-to-speech.png)
 - [After clicking Play](screenshots/elevenlabs-text-to-speech-played.png)
-- [Reconstructed MP3 audio](audio/elevenlabs-play.mp3)
+- [Audio output folder and setup note](audio/README.md)
 - [Capture and network metadata](screenshots/latest.json)
 
 ## How the audio capture works
@@ -20,6 +20,12 @@ A GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs
 6. It saves the reconstructed MP3 and metadata, including the matched request path, response status, chunk counts, and trim details.
 
 The query string is omitted from the stored request URL to avoid persisting request tokens. Request bodies and generated text are not stored. If you configure the optional `ELEVENLABS_API_KEY` repository secret, the workflow adds it only to the matching ElevenLabs TTS API request. Secret values are never written to logs or metadata. When a request fails, the response error body and whether authentication-related headers were present are saved for diagnosis.
+
+### Current ElevenLabs access note
+
+The latest browser run successfully clicked **Play** and matched the expected endpoint, but ElevenLabs returned `401 detected_unusual_activity` for its anonymous Free Tier request and stated that Free Tier access had been disabled. Consequently, no MP3 was produced by that run.
+
+To try authenticated API access, add a key from an eligible paid ElevenLabs account as a repository Actions secret named `ELEVENLABS_API_KEY`. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**. Do not paste the key into source code or commit it. The workflow will attach the key only to the matching TTS request.
 
 ## Run it
 
