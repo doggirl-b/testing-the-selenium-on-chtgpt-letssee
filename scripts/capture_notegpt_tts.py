@@ -20,7 +20,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 TARGET_URL = os.getenv("TARGET_URL", "https://notegpt.io/text-to-speech")
-OUT = Path("notegpt")
+OUT = Path(os.getenv("NOTEGPT_OUTPUT_DIR", "notegpt"))
 PAGE_SHOT = OUT / "page.png"
 INPUT_SHOT = OUT / "before-generate.png"
 RESULT_SHOT = OUT / "after-generate.png"
