@@ -1,26 +1,40 @@
 # NoteGPT Text-to-Speech Diagnostic
 
-This workflow generates speech from a narration supplied at run time and captures the exact audio URL returned by NoteGPT.
+A GitHub Actions workflow that opens NoteGPT Text to Speech in headless Chromium, enters a sample story in the page's text editor, clicks Generate Speech, and reports how the generation response and resulting audio are delivered.
 
-## Run a narration
+## What the workflow does
 
-1. Open the [Actions workflow page](https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/actions/workflows/capture-notegpt-tts.yml).
-2. Select **Run workflow**.
-3. Open the supplied Base64 text file in a text editor, copy its entire one-line contents, and paste them into **script_text_b64**.
-4. Start the workflow.
-5. The browser opens NoteGPT, decodes the narration in memory, fills the visible text editor, checks the character count, and clicks **Generate Speech** once.
-6. Playwright observes NoteGPT's own POST /api/v2/tts/generate response. This captures Fetch and XMLHttpRequest; it does not create a second generation request.
-7. The report records character/word counts, NoteGPT's response code, exact audio URL, player metadata, and any sign-in prompt. The narration itself is not written to report files or logs.
+1. Opens https://notegpt.io/text-to-speech in Chromium.
+2. Dismisses an optional promotion overlay and fills the visible contenteditable text editor with the short story excerpt used in the observed request.
+3. Clicks the page's Generate Speech button. It does not manually call the TTS endpoint.
+4. Uses Playwright's network response event to observe the page's own POST /api/v2/tts/generate. This captures both Fetch and XMLHttpRequest; it does not depend on replacing window.fetch.
+5. Reads the API response body through the browser automation network observer, checks the NoteGPT success envelope (code 100000, message success, data.audio_url), and records the exact returned audio URL.
+6. Watches audio-related network responses and page-player state. A standard HTML audio element is not required for success because NoteGPT may use its own modal player.
+7. Saves screenshots plus a privacy-filtered JSON and Markdown report under notegpt/.
 
-The script enforces NoteGPT's displayed 100,000-character ceiling before submitting. A successful run requires NoteGPT's application code 100000 and data.audio_url; the text-box counter alone is not treated as proof of generation.
+## No audio file download
 
-## Privacy and storage
+This is a diagnostic workflow, not an audio downloader. It does not save an MP3, WAV, or other generated audio file. If audio bytes are present in a response or Blob, the workflow inspects their size and recognizable media signature temporarily in memory, then discards them. It does not make a second generation request.
 
-The narration is passed to the runner as a Base64 workflow input and decoded in memory. It is not committed to the repository or written to diagnostic reports. The screenshots mask the editor text. Do not submit passwords, API keys, or confidential information. This repository is public, so avoid entering sensitive material into workflow inputs.
+The report records request field names and text length, but not the actual submitted story text or the sign field value. The returned audio_url is preserved because it is the requested output. Other incidental request/media URLs have query parameters removed. The report may include short server status/error messages and response field names.
 
-The workflow does not save the generated WAV/MP3 file. It records the exact returned audio URL and uploads diagnostic screenshots and reports as a GitHub Actions artifact with 14-day retention. Any inspected audio bytes remain in memory and are not saved.
+## Run it
 
-The workflow is manual-only. Editing code does not trigger TTS generation or spend generation quota.
+1. Open the repository's Actions tab.
+2. Select NoteGPT Text-to-Speech Diagnostic.
+3. Select Run workflow.
+
+The workflow also runs once when its own workflow file, requirements, or capture script changes on main. It has no daily schedule, to avoid generating speech repeatedly or using free-generation quota without an explicit run.
+
+## Outputs
+
+- notegpt/page.png: initial page
+- notegpt/before-generate.png: page with the sample text entered (editor is masked)
+- notegpt/after-generate.png: post-generation page and player state (sample text preview is masked when detected)
+- notegpt/latest.json: structured network and media diagnostic, including the returned audio URL
+- notegpt/report.md: readable summary with the audio URL
+
+The workflow uploads a 14-day GitHub Actions artifact and commits diagnostics to main, even when the capture step fails, so failures can be inspected.
 
 ## Run locally
 
@@ -28,17 +42,6 @@ Requires Python 3.10 or newer.
 
     python -m pip install -r requirements.txt
     python -m playwright install chromium
-    NOTEGPT_INPUT_TEXT="Your narration text here" python scripts/capture_notegpt_tts.py
+    python scripts/capture_notegpt_tts.py
 
-The local fallback uses a small synthetic sample if NOTEGPT_INPUT_TEXT is not set. The webpage's own UI and browser session are used; no API key is added and no separate TTS request is constructed.
-
-## Find the guest character threshold
-
-Use the separate [NoteGPT Guest Character Ladder workflow](https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/actions/workflows/notegpt-character-ladder.yml) to test 500, 1,000, and 1,500-character prefixes of the supplied narration. Paste the prepared Base64 file into the `script_text_b64` field so the original line breaks are preserved.
-
-- All attempts run sequentially in one job, one browser context, and one runner network route. No IP rotation or parallel matrix is used.
-- The conservative first pass is capped at 1,500 characters (three possible generation attempts). The official quota policy lists 5 Basic Quotas per Text-to-Speech use on the Free Plan, while NoteGPT says free accounts receive 15 quotas monthly. A signed-in account with all 15 quotas unused would therefore cover at most three TTS uses; other feature usage can reduce that number.
-- If the "Sign In to get ... free quotas per month" prompt appears, the script records that size as a failure immediately and stops. It does not wait for the TTS API timeout and does not retry.
-- A size counts as successful only when the actual request contains the expected number of characters and NoteGPT returns application code 100000 plus an audio URL.
-- Every successful generation may consume a TTS quota. Use this ladder only when you are comfortable making up to the selected number of generation attempts.
-- The report and masked screenshots are uploaded as a 14-day Actions artifact. No audio file or synthetic source text is saved.
+The sample story can be changed in SAMPLE_TEXT in the Python script. The workflow uses the webpage's own UI and browser session; it does not add an API key or construct a separate TTS request.

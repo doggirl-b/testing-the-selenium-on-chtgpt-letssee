@@ -1,10 +1,17 @@
 name: NoteGPT Text-to-Speech Diagnostic
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/capture-notegpt-tts.yml"
+      - "requirements.txt"
+      - "scripts/capture_notegpt_tts.py"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: notegpt-tts-diagnostic
@@ -14,14 +21,15 @@ jobs:
   capture:
     name: Generate NoteGPT speech and inspect audio delivery
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       TARGET_URL: https://notegpt.io/text-to-speech
-      NOTEGPT_INPUT_TEXT_B64: ${{ inputs.script_text_b64 }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: true
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -68,6 +76,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Commit screenshots and diagnostic report
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- notegpt/
+          if git diff --cached --quiet; then
+            echo "No NoteGPT diagnostic files changed; no commit is needed."
+          else
+            git commit -m "Save NoteGPT TTS diagnostic report"
+            git push
+          fi
+
       - name: Add result links to run summary
         if: always()
         run: |
@@ -78,3 +99,5 @@ jobs:
           else
             echo "No report was produced. Check the capture step logs." >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Structured JSON report: https://github.com/$GITHUB_REPOSITORY/blob/main/notegpt/latest.json" >> "$GITHUB_STEP_SUMMARY"
