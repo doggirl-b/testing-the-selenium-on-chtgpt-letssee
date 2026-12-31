@@ -26,23 +26,31 @@ INPUT_SHOT = OUT / "before-generate.png"
 RESULT_SHOT = OUT / "after-generate.png"
 JSON_REPORT = OUT / "latest.json"
 TEXT_REPORT = OUT / "report.md"
-GENERATE_TIMEOUT_MS = 180_000
+GENERATE_TIMEOUT_MS = 1_200_000
 MEDIA_WAIT_MS = 15_000
 MAX_MEDIA_BYTES = 64 * 1024 * 1024
 
-# This is the story excerpt included in the user's observed NoteGPT request.
-# Its content is entered in the UI but is never written to the report.
-SAMPLE_TEXT = (
-    "In a quiet little town, there lived a boy named Leo who did something "
-    "very unusual—he collected clouds. Every morning, he would climb to the "
-    "top of Windy Hill with his soft, silver net, looking for clouds that had "
-    "just floated into town.\n\n"
-    "Leo didn't just catch any cloud. He looked for the shy ones that hid "
-    "behind tall mountains, the giggling ones that raced across the sky, "
-    "and the sleepy ones that drifted slowly over the rooftops. Each cloud "
-    "had a personality. Some whispered secrets when he held them close, "
-    "while others shimmered like tiny pieces of silver sunlight."
+# Exact-size ASCII test payload. ASCII keeps Python and browser character counts
+# identical, and the 100-character sentence repeats to exactly 100,000 chars.
+MAX_TEXT_CHARACTERS = 100_000
+TEST_TEXT_LENGTH = int(os.getenv("TEST_TEXT_LENGTH", str(MAX_TEXT_CHARACTERS)))
+if not 1 <= TEST_TEXT_LENGTH <= MAX_TEXT_CHARACTERS:
+    raise ValueError(f"TEST_TEXT_LENGTH must be between 1 and {MAX_TEXT_CHARACTERS}")
+
+TEST_SENTENCE = (
+    "A calm day begins. The sun is warm, the sky is blue, and the town "
+    "wakes as birds sing by the trees. "
 )
+if len(TEST_SENTENCE) != 100:
+    raise RuntimeError("The controlled test sentence must be exactly 100 characters.")
+
+
+def build_test_text(target: int) -> str:
+    repeats, remainder = divmod(target, len(TEST_SENTENCE))
+    return TEST_SENTENCE * repeats + TEST_SENTENCE[:remainder]
+
+
+SAMPLE_TEXT = build_test_text(TEST_TEXT_LENGTH)
 
 # Observe the site's own request at document start. The body is summarized,
 # the sign value and submitted text are not stored, and the clone is read async.
@@ -224,6 +232,18 @@ def inspect_media_responses(responses: list) -> list[dict]:
 
 
 
+def read_character_counter(page) -> str | None:
+    """Read the visible N/100000-style editor counter without collecting user text."""
+    return page.evaluate("""() => {
+      const flat = (document.body.innerText || "").replaceAll(" ", "").replaceAll(String.fromCharCode(10), "");
+      const matches = flat.match(/[0-9,]+[/][0-9,]+/g) || [];
+      return matches.find(value => {
+        const parts = value.replaceAll(",", "").split("/");
+        return Number(parts[1]) === 100000;
+      }) || matches[0] || null;
+    }""")
+
+
 def visible_controls(page) -> list[dict]:
     """Return a privacy-safe inventory of visible buttons and editable controls."""
     return page.evaluate("""() => {
@@ -333,6 +353,8 @@ def write_reports(data: dict) -> None:
     lines=[
         "# NoteGPT Text-to-Speech diagnostic", "",
         f"- Captured: \x60{data.get('captured_at_utc')}\x60",
+        f"- Submitted input: {data.get('sample_text_length', 0)} characters / {data.get('sample_word_count', 0)} whitespace-separated words",
+        f"- UI counter after fill: {data.get('input_preflight', {}).get('character_counter') or 'not detected'}",
         f"- Generation request matched: \x60{req.get('matched',False)}\x60",
         f"- Request: \x60{req.get('method','?')} {req.get('url','')}\x60 ({req.get('resource_type','unknown')})",
         f"- HTTP status: \x60{resp.get('status','not received')}\x60",
@@ -362,11 +384,11 @@ def write_reports(data: dict) -> None:
 def main() -> int:
     OUT.mkdir(parents=True,exist_ok=True)
     data={
-        "report_version":"1.0.0", "requested_url":TARGET_URL,
+        "report_version":"1.1.0", "requested_url":TARGET_URL,
         "browser":"Chromium (headless)",
         "capture_method":"UI action + Playwright network response event for POST /api/v2/tts/generate + media response/player inspection",
-        "captured_at_utc":utc_now(), "sample_text_length":len(SAMPLE_TEXT),
-        "privacy":{"text_saved":False,"sign_value_saved":False,"query_parameters_saved":False,"audio_file_saved":False},
+        "captured_at_utc":utc_now(), "sample_text_length":len(SAMPLE_TEXT), "sample_word_count":len(SAMPLE_TEXT.split()), "declared_ui_limit":MAX_TEXT_CHARACTERS,
+        "privacy":{"text_saved":False,"test_text_is_synthetic":True,"sign_value_saved":False,"query_parameters_saved":False,"audio_file_saved":False},
         "screenshots":{"page":str(PAGE_SHOT),"before_generate":str(INPUT_SHOT),"after_generate":str(RESULT_SHOT)}, "notes":[],
     }
     media_responses=[]; failed_media=[]; tts_api_responses=[]
@@ -410,7 +432,26 @@ def main() -> int:
 
             editor.scroll_into_view_if_needed(timeout=10_000)
             editor.fill(SAMPLE_TEXT)
-            page.wait_for_timeout(700)
+            page.wait_for_timeout(1200)
+            actual_editor_length = editor.evaluate("(el) => (el.textContent || '').length")
+            counter_text = read_character_counter(page)
+            data["input_preflight"] = {
+                "target_characters": TEST_TEXT_LENGTH,
+                "editor_text_characters": actual_editor_length,
+                "whitespace_separated_word_count": len(SAMPLE_TEXT.split()),
+                "character_counter": counter_text,
+                "ascii_only": SAMPLE_TEXT.isascii(),
+                "matches_requested_length": actual_editor_length == TEST_TEXT_LENGTH,
+            }
+            print(
+                f"Editor preflight: {actual_editor_length}/{MAX_TEXT_CHARACTERS} characters; "
+                f"{len(SAMPLE_TEXT.split())} whitespace-separated words; counter={counter_text!r}"
+            )
+            if actual_editor_length != TEST_TEXT_LENGTH:
+                raise RuntimeError(
+                    f"Editor accepted {actual_editor_length} characters, not the requested {TEST_TEXT_LENGTH}; "
+                    "generation was not submitted."
+                )
             page.screenshot(path=str(INPUT_SHOT),full_page=False,animations="disabled",mask=[editor])
 
             button=page.locator("button").filter(has_text=re.compile(r"Generate\s*Speech", re.I)).first
@@ -464,6 +505,11 @@ def main() -> int:
                 "done": True,
                 "observer": "Playwright network response event (captures Fetch and XHR)",
             }
+            if capture["request"].get("text_length") != TEST_TEXT_LENGTH:
+                data["notes"].append(
+                    f"Request body text length was {capture['request'].get('text_length')}, "
+                    f"expected {TEST_TEXT_LENGTH}."
+                )
 
             # The API response is the primary success signal. NoteGPT may use
             # a custom modal player without a standard <audio> element.
@@ -538,8 +584,17 @@ def main() -> int:
             if response.get("parse_error"): data["notes"].append("The generation response was not valid JSON; see the recorded content type and parse error.")
             if not audio_evidence: data["notes"].append("No embedded audio, audio URL, audio Blob, media response, or player source was detected in the observation window.")
             data["captured_at_utc"]=utc_now(); write_reports(data); print(json.dumps(data,indent=2))
-            if not capture.get("ok"): raise RuntimeError(f"NoteGPT generation returned HTTP {capture.get('status')}")
-            return 0 if audio_evidence else 2
+            if not capture.get("ok"):
+                raise RuntimeError(f"NoteGPT generation returned HTTP {capture.get('status')}")
+            if str(response.get("api_code")) != "100000" or not response.get("audio_url"):
+                raise RuntimeError(
+                    "The 100,000-character boundary test did not receive NoteGPT's success code "
+                    "100000 together with data.audio_url. Check the recorded API code/message; "
+                    "the UI accepting the text alone is not proof of successful generation."
+                )
+            if capture["request"].get("text_length") != TEST_TEXT_LENGTH:
+                raise RuntimeError("The browser request did not contain the full requested test text.")
+            return 0
         except Exception as exc:
             data["error"]=str(exc); data["captured_at_utc"]=utc_now()
             try:
