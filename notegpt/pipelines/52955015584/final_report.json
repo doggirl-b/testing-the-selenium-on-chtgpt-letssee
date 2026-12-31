@@ -1,0 +1,94 @@
+{
+  "session_id": "52955015584",
+  "status": "complete",
+  "chunk_count": 10,
+  "chunks": [
+    {
+      "index": 1,
+      "run_id": 52955015584,
+      "artifact_name": "notegpt-52955015584-chunk-0001",
+      "input_bytes": 3498044,
+      "recorded_duration_seconds": 72.875
+    },
+    {
+      "index": 2,
+      "run_id": 52955745972,
+      "artifact_name": "notegpt-52955015584-chunk-0002",
+      "input_bytes": 3357644,
+      "recorded_duration_seconds": 69.95
+    },
+    {
+      "index": 3,
+      "run_id": 52955876091,
+      "artifact_name": "notegpt-52955015584-chunk-0003",
+      "input_bytes": 3142844,
+      "recorded_duration_seconds": 65.475
+    },
+    {
+      "index": 4,
+      "run_id": 52956062164,
+      "artifact_name": "notegpt-52955015584-chunk-0004",
+      "input_bytes": 3460844,
+      "recorded_duration_seconds": 72.1
+    },
+    {
+      "index": 5,
+      "run_id": 52956206130,
+      "artifact_name": "notegpt-52955015584-chunk-0005",
+      "input_bytes": 3487244,
+      "recorded_duration_seconds": 72.65
+    },
+    {
+      "index": 6,
+      "run_id": 52956315411,
+      "artifact_name": "notegpt-52955015584-chunk-0006",
+      "input_bytes": 3489644,
+      "recorded_duration_seconds": 72.7
+    },
+    {
+      "index": 7,
+      "run_id": 52956493988,
+      "artifact_name": "notegpt-52955015584-chunk-0007",
+      "input_bytes": 3364844,
+      "recorded_duration_seconds": 70.1
+    },
+    {
+      "index": 8,
+      "run_id": 52956634176,
+      "artifact_name": "notegpt-52955015584-chunk-0008",
+      "input_bytes": 3469244,
+      "recorded_duration_seconds": 72.275
+    },
+    {
+      "index": 9,
+      "run_id": 52956777215,
+      "artifact_name": "notegpt-52955015584-chunk-0009",
+      "input_bytes": 3308444,
+      "recorded_duration_seconds": 68.925
+    },
+    {
+      "index": 10,
+      "run_id": 52956920960,
+      "artifact_name": "notegpt-52955015584-chunk-0010",
+      "input_bytes": 337244,
+      "recorded_duration_seconds": 7.025
+    }
+  ],
+  "final_audio": {
+    "file": "complete-audio.wav",
+    "url": "https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/releases/download/notegpt-audio-52955015584/complete-audio.wav",
+    "bytes": 56807498,
+    "duration_seconds": 644.075,
+    "streams": [
+      {
+        "codec_name": "pcm_s16le",
+        "sample_rate": "44100",
+        "channels": 1
+      }
+    ],
+    "sample_rate_hz": 44100,
+    "channels": 1,
+    "codec": "pcm_s16le"
+  },
+  "assembled_at_utc": "2026-12-31T11:36:56.119994+00:00"
+}
