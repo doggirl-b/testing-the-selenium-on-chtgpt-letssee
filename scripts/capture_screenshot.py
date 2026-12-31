@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,8 +52,11 @@ def parse_stream_chunks(payload: bytes) -> list[dict]:
 
     # Support Server-Sent Events as well as the concatenated JSON used by the
     # Tampermonkey script. Remove SSE 'data:' prefixes without changing JSON.
-    if "data:" in text:
-        text = re.sub(r"(?m)^\\s*data:\\s?", "", text)
+    if any(line.lstrip().startswith("data:") for line in text.splitlines()):
+        text = "\n".join(
+            line.lstrip()[5:].lstrip() if line.lstrip().startswith("data:") else line
+            for line in text.splitlines()
+        )
 
     try:
         parsed = json.loads(text)
@@ -176,7 +178,7 @@ def trim_mp3_at_ms(audio: bytes, trim_ms: int) -> bytes:
 def write_metadata(metadata: dict) -> None:
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     METADATA_PATH.write_text(
-        json.dumps(metadata, indent=2) + "\\n",
+        json.dumps(metadata, indent=2) + "\n",
         encoding="utf-8",
     )
 
