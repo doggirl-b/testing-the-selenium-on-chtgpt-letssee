@@ -5,17 +5,18 @@ A GitHub Actions workflow that opens NoteGPT Text to Speech in headless Chromium
 ## What the workflow does
 
 1. Opens https://notegpt.io/text-to-speech in Chromium.
-2. Fills the visible contenteditable text editor with the short story excerpt used in the observed request.
+2. Dismisses an optional promotion overlay and fills the visible contenteditable text editor with the short story excerpt used in the observed request.
 3. Clicks the page's Generate Speech button. It does not manually call the TTS endpoint.
-4. Observes the page's own POST /api/v2/tts/generate fetch at document start. It clones and reads the response in the background, then returns the original response untouched to NoteGPT.
-5. Inspects the response structure for audio URLs or embedded audio, watches audio-related network responses and audio Blob URLs, and records the page's audio-player state.
-6. Saves screenshots plus a privacy-filtered JSON and Markdown report under notegpt/.
+4. Uses Playwright's network response event to observe the page's own POST /api/v2/tts/generate. This captures both Fetch and XMLHttpRequest; it does not depend on replacing window.fetch.
+5. Reads the API response body through the browser automation network observer, checks the NoteGPT success envelope (code 100000, message success, data.audio_url), and records the exact returned audio URL.
+6. Watches audio-related network responses and page-player state. A standard HTML audio element is not required for success because NoteGPT may use its own modal player.
+7. Saves screenshots plus a privacy-filtered JSON and Markdown report under notegpt/.
 
-## No audio download
+## No audio file download
 
 This is a diagnostic workflow, not an audio downloader. It does not save an MP3, WAV, or other generated audio file. If audio bytes are present in a response or Blob, the workflow inspects their size and recognizable media signature temporarily in memory, then discards them. It does not make a second generation request.
 
-The report records request field names and text length, but not the actual submitted story text or the sign field value. Query parameters are removed from recorded URLs. The report may include short server status/error messages and response field names.
+The report records request field names and text length, but not the actual submitted story text or the sign field value. The returned audio_url is preserved because it is the requested output. Other incidental request/media URLs have query parameters removed. The report may include short server status/error messages and response field names.
 
 ## Run it
 
@@ -28,10 +29,10 @@ The workflow also runs once when its own workflow file, requirements, or capture
 ## Outputs
 
 - notegpt/page.png: initial page
-- notegpt/before-generate.png: page with the sample text entered
-- notegpt/after-generate.png: post-generation page and player state
-- notegpt/latest.json: structured network and media diagnostic
-- notegpt/report.md: readable summary
+- notegpt/before-generate.png: page with the sample text entered (editor is masked)
+- notegpt/after-generate.png: post-generation page and player state (sample text preview is masked when detected)
+- notegpt/latest.json: structured network and media diagnostic, including the returned audio URL
+- notegpt/report.md: readable summary with the audio URL
 
 The workflow uploads a 14-day GitHub Actions artifact and commits diagnostics to main, even when the capture step fails, so failures can be inspected.
 

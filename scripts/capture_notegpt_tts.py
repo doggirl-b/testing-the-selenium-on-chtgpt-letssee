@@ -46,70 +46,6 @@ SAMPLE_TEXT = (
 
 # Observe the site's own request at document start. The body is summarized,
 # the sign value and submitted text are not stored, and the clone is read async.
-FETCH_HOOK = r"""
-(() => {
-  if (window.__ngDiagInstalled) return;
-  window.__ngDiagInstalled = true;
-  window.__ngDiagCaptures = [];
-  window.__ngDiagBlobs = [];
-  const nativeFetch = window.fetch;
-  const cleanUrl = v => { try { const u = new URL(v, location.href); return u.origin + u.pathname; } catch (_) { return String(v || '').split('?')[0]; } };
-  const summary = (input, init) => {
-    const raw = typeof input === 'string' ? input : (input && input.url) || '';
-    const body = init && init.body;
-    const out = { method: String((init && init.method) || (input && input.method) || 'GET').toUpperCase(), url: cleanUrl(raw), body_keys: [], text_length: null, language: null, lang_code: null, voice_key: null, settings: {}, sign_present: false, timestamp_present: false, credentials: (init && init.credentials) || null };
-    if (typeof body === 'string') {
-      try {
-        const p = JSON.parse(body);
-        out.body_keys = Object.keys(p).sort();
-        out.text_length = typeof p.text === 'string' ? p.text.length : null;
-        out.language = p.language || null; out.lang_code = p.lang_code || null;
-        out.voice_key = p.voice_key || null; out.sign_present = Boolean(p.sign); out.timestamp_present = p.t !== undefined;
-        for (const k of ['speed','pitch','volume','emotion','voice_model_version']) if (p[k] !== undefined) out.settings[k] = p[k];
-      } catch (_) { out.body_keys = ['(non-JSON request body)']; }
-    }
-    return out;
-  };
-  window.fetch = function (...args) {
-    const input = args[0], init = args[1] || {};
-    const raw = typeof input === 'string' ? input : (input && input.url) || '';
-    let path = ''; try { path = new URL(raw, location.href).pathname; } catch (_) {}
-    const method = String(init.method || (input && input.method) || 'GET').toUpperCase();
-    if (path !== '/api/v2/tts/generate' || method !== 'POST') return nativeFetch.apply(this, args);
-    const c = { request: summary(input, init), started_at: new Date().toISOString(), status: null, status_text: null, ok: false, content_type: null, content_length: null, body: null, body_bytes: 0, clone_error: null, fetch_error: null, done: false };
-    window.__ngDiagCaptures.push(c);
-    return nativeFetch.apply(this, args).then(response => {
-      c.status = response.status; c.status_text = response.statusText; c.ok = response.ok;
-      c.content_type = response.headers.get('content-type'); c.content_length = response.headers.get('content-length');
-      c.response_at = new Date().toISOString();
-      (async () => { try { c.body = await response.clone().text(); c.body_bytes = new TextEncoder().encode(c.body).length; }
-        catch (e) { c.clone_error = String(e); }
-        finally { c.finished_at = new Date().toISOString(); c.done = true; } })();
-      return response;
-    }, error => { c.fetch_error = String(error); c.finished_at = new Date().toISOString(); c.done = true; throw error; });
-  };
-  const originalCreate = URL.createObjectURL.bind(URL);
-  URL.createObjectURL = function (obj) {
-    const url = originalCreate(obj);
-    if (obj instanceof Blob && /^audio\//i.test(obj.type || '')) {
-      const item = { mime_type: obj.type, size: obj.size, created_at: new Date().toISOString(), signature: null, error: null };
-      window.__ngDiagBlobs.push(item);
-      obj.slice(0, 4096).arrayBuffer().then(b => {
-        const x = new Uint8Array(b), ascii = (a,z) => String.fromCharCode(...x.slice(a,z));
-        if (x.length >= 12 && ascii(0,4)==='RIFF' && ascii(8,12)==='WAVE') item.signature='WAV/RIFF';
-        else if (ascii(0,4)==='fLaC') item.signature='FLAC';
-        else if (ascii(0,4)==='OggS') item.signature='Ogg';
-        else if (x.length>=8 && ascii(4,8)==='ftyp') item.signature='MP4/M4A';
-        else if (ascii(0,3)==='ID3') item.signature='MP3/ID3';
-        else if (x.length>=2 && x[0]===255 && (x[1]&224)===224) item.signature='MPEG sync candidate';
-        else item.signature='unknown audio signature';
-      }).catch(e => item.error=String(e));
-    }
-    return url;
-  };
-})();
-"""
-
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -197,7 +133,9 @@ def inspect_json(text: str) -> dict:
         isinstance(data_object, dict) and data_object.get("conversation_id")
     )
     result["audio_file_extension"] = None
+    result["audio_url"] = None
     if isinstance(data_object, dict) and isinstance(data_object.get("audio_url"), str):
+        result["audio_url"] = data_object["audio_url"]
         result["audio_file_extension"] = Path(urlsplit(data_object["audio_url"]).path).suffix.lower() or None
     urls, embedded = set(), set()
     def walk(node, path="", depth=0):
@@ -219,7 +157,7 @@ def inspect_json(text: str) -> dict:
                 if kl in {"code","status","success","message","msg","error","task_id","job_id","duration"} and len(result["status_fields"])<40:
                     result["status_fields"][p]=value[:240]
                 if re.match(r"^(https?:)?//|^/",value) and re.search(r"audio|mp3|wav|m4a|media|file|download|url|src|path|speech",kl):
-                    candidate=(p,safe_url(value))
+                    candidate=(p,value if key.lower()=="audio_url" else safe_url(value))
                     if candidate not in urls: urls.add(candidate); result["audio_urls"].append({"path":p,"url":candidate[1]})
                 if re.search(r"audio|base64|mp3|wav|media|content|binary|data",kl) and len(value)>128 and p not in embedded:
                     try:
@@ -230,6 +168,41 @@ def inspect_json(text: str) -> dict:
                     except (ValueError,binascii.Error): pass
             elif isinstance(value,(dict,list)): walk(value,p,depth+1)
     walk(payload)
+    return result
+
+
+
+def summarize_tts_request(request) -> dict:
+    """Summarize the POST body without retaining the story or signature."""
+    result = {
+        "method": request.method,
+        "url": safe_url(request.url),
+        "resource_type": request.resource_type,
+        "body_keys": [],
+        "text_length": None,
+        "language": None,
+        "lang_code": None,
+        "voice_key": None,
+        "settings": {},
+        "sign_present": False,
+        "timestamp_present": False,
+    }
+    try:
+        body = request.post_data
+        payload = json.loads(body) if body else {}
+        if isinstance(payload, dict):
+            result["body_keys"] = sorted(payload.keys())
+            result["text_length"] = len(payload["text"]) if isinstance(payload.get("text"), str) else None
+            result["language"] = payload.get("language")
+            result["lang_code"] = payload.get("lang_code")
+            result["voice_key"] = payload.get("voice_key")
+            result["sign_present"] = bool(payload.get("sign"))
+            result["timestamp_present"] = "t" in payload
+            for key in ("speed", "pitch", "volume", "emotion", "voice_model_version"):
+                if key in payload:
+                    result["settings"][key] = payload[key]
+    except Exception as exc:
+        result["body_summary_error"] = str(exc)[:200]
     return result
 
 
@@ -354,22 +327,24 @@ def dismiss_promotion(page) -> dict:
 def write_reports(data: dict) -> None:
     OUT.mkdir(parents=True,exist_ok=True)
     JSON_REPORT.write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
-    req=data.get("generation_request",{}); resp=data.get("generation_response",{})
+    req=data.get("generation_request",{})
+    resp=data.get("generation_response",{})
+    audio_url=resp.get("audio_url")
     lines=[
         "# NoteGPT Text-to-Speech diagnostic", "",
         f"- Captured: \x60{data.get('captured_at_utc')}\x60",
         f"- Generation request matched: \x60{req.get('matched',False)}\x60",
-        f"- Request: \x60{req.get('method','?')} {req.get('url','')}\x60",
+        f"- Request: \x60{req.get('method','?')} {req.get('url','')}\x60 ({req.get('resource_type','unknown')})",
         f"- HTTP status: \x60{resp.get('status','not received')}\x60",
         f"- Response type: \x60{resp.get('content_type','unknown')}\x60",
         f"- API application code/message: \x60{resp.get('api_code','n/a')}\x60 / \x60{resp.get('api_message','n/a')}\x60",
         f"- Returned audio extension: \x60{resp.get('audio_file_extension','unknown')}\x60",
         f"- Conversation ID present: \x60{resp.get('conversation_id_present',False)}\x60 (value omitted)",
-        f"- API application code/message: \x60{resp.get('api_code','n/a')}\x60 / \x60{resp.get('api_message','n/a')}\x60",
-        f"- Returned audio extension: \x60{resp.get('audio_file_extension','unknown')}\x60",
-        f"- Conversation ID present: \x60{resp.get('conversation_id_present',False)}\x60 (value omitted)",
+        f"- Audio URL: {audio_url or 'not present in response'}",
         f"- Audio URL candidates: \x60{len(resp.get('audio_urls',[]))}\x60",
         f"- Embedded audio candidates: \x60{len(resp.get('embedded_audio',[]))}\x60",
+        f"- Generated-success notice visible: \x60{data.get('generated_success_notice_visible','not checked')}\x60",
+        f"- Audio player UI visible: \x60{data.get('audio_player_ui_visible','not checked')}\x60",
         f"- Follow-up media responses: \x60{len(data.get('media_responses',[]))}\x60",
         f"- Audio player elements: \x60{len(data.get('audio_elements',[]))}\x60", "",
         "## Interpretation", "", data.get("conclusion","No conclusion available."), "", "## Notes", "",
@@ -378,9 +353,9 @@ def write_reports(data: dict) -> None:
     lines += ["", "## Privacy / capture behavior", "",
         "- Story text and request signature value are not saved.",
         "- No second TTS generation request is made.",
-        "- Original page response is returned unchanged.",
-        "- Audio bytes are inspected temporarily in memory and are not saved as a file.",
-        "- Query parameters are stripped from saved URLs."]
+        "- The request was observed at the browser network layer, covering Fetch and XHR.",
+        "- No audio file is saved; response/media bytes are inspected temporarily in memory.",
+        "- The returned audio URL is included because it is the requested output."]
     TEXT_REPORT.write_text("\n".join(lines)+"\n",encoding="utf-8")
 
 
@@ -389,19 +364,20 @@ def main() -> int:
     data={
         "report_version":"1.0.0", "requested_url":TARGET_URL,
         "browser":"Chromium (headless)",
-        "capture_method":"UI action + document-start fetch clone observer + media response/player inspection",
+        "capture_method":"UI action + Playwright network response event for POST /api/v2/tts/generate + media response/player inspection",
         "captured_at_utc":utc_now(), "sample_text_length":len(SAMPLE_TEXT),
         "privacy":{"text_saved":False,"sign_value_saved":False,"query_parameters_saved":False,"audio_file_saved":False},
         "screenshots":{"page":str(PAGE_SHOT),"before_generate":str(INPUT_SHOT),"after_generate":str(RESULT_SHOT)}, "notes":[],
     }
-    media_responses=[]; failed_media=[]
+    media_responses=[]; failed_media=[]; tts_api_responses=[]
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page(viewport={"width":1440,"height":1200},locale="en-US",color_scheme="light")
-        page.add_init_script(script=FETCH_HOOK)
         def on_response(response):
             try:
                 ct=response.headers.get("content-type","").lower(); path=urlsplit(response.url).path.lower()
+                if path == "/api/v2/tts/generate" and response.request.method.upper() == "POST":
+                    tts_api_responses.append(response)
                 if ct.startswith("audio/") or response.request.resource_type=="media" or re.search(r"\.(mp3|wav|m4a|aac|ogg|opus|flac)$",path):
                     media_responses.append(response)
             except Exception: pass
@@ -459,22 +435,64 @@ def main() -> int:
                     "Generate Speech is disabled after text entry. Visible controls: "
                     + json.dumps(data["visible_controls_at_failure"][:30])
                 )
-            prior=page.evaluate("() => (window.__ngDiagCaptures || []).length")
-            print("Clicking Generate Speech in NoteGPT UI…")
-            button.click(timeout=20_000)
-            page.wait_for_function("""n => { const a=window.__ngDiagCaptures||[]; return a.length>n && a[a.length-1].done===true; }""",arg=prior,timeout=GENERATE_TIMEOUT_MS)
-            capture=page.evaluate("""() => { const a=window.__ngDiagCaptures||[]; if(!a.length)return null; const c=a[a.length-1]; return {request:c.request,started_at:c.started_at,response_at:c.response_at,finished_at:c.finished_at,status:c.status,status_text:c.status_text,ok:c.ok,content_type:c.content_type,content_length:c.content_length,body:c.body,body_bytes:c.body_bytes,clone_error:c.clone_error,fetch_error:c.fetch_error,done:c.done}; }""")
-            if not capture: raise RuntimeError("No matching POST /api/v2/tts/generate was captured.")
-            page.evaluate("""() => {
-              const a = window.__ngDiagCaptures || [];
-              if (a.length) a[a.length - 1].body = null;
-            }""")
+            print("Clicking Generate Speech; waiting for the browser POST response (Fetch or XHR)…")
+            with page.expect_response(
+                lambda response: (
+                    urlsplit(response.url).path == "/api/v2/tts/generate"
+                    and response.request.method.upper() == "POST"
+                ),
+                timeout=GENERATE_TIMEOUT_MS,
+            ) as response_info:
+                button.click(timeout=20_000)
+
+            api_response = response_info.value
+            response_bytes = api_response.body()
+            raw_body = response_bytes.decode("utf-8-sig", errors="replace")
+
+            capture = {
+                "request": summarize_tts_request(api_response.request),
+                "started_at": None,
+                "response_at": utc_now(),
+                "finished_at": utc_now(),
+                "status": api_response.status,
+                "status_text": api_response.status_text,
+                "ok": api_response.ok,
+                "content_type": api_response.headers.get("content-type"),
+                "content_length": api_response.headers.get("content-length"),
+                "body": raw_body,
+                "body_bytes": len(response_bytes),
+                "done": True,
+                "observer": "Playwright network response event (captures Fetch and XHR)",
+            }
+
+            # The API response is the primary success signal. NoteGPT may use
+            # a custom modal player without a standard <audio> element.
+            success_notice = page.get_by_text(
+                re.compile(r"Generated\s+Successfully", re.I)
+            ).first
             try:
-                page.wait_for_function("""() => [...document.querySelectorAll('audio,video')].some(e => Boolean(e.currentSrc||e.getAttribute('src')) || e.readyState>=1)""",timeout=MEDIA_WAIT_MS)
+                success_notice.wait_for(state="visible", timeout=8_000)
+                data["generated_success_notice_visible"] = True
             except PlaywrightTimeoutError:
-                data["notes"].append("No audio player source or loaded media metadata appeared during the media-settle window.")
-            page.wait_for_timeout(1500)
-            page.screenshot(path=str(RESULT_SHOT),full_page=False,animations="disabled",mask=[editor])
+                data["generated_success_notice_visible"] = False
+                data["notes"].append(
+                    "The API response arrived, but no visible 'Generated Successfully' notice was found."
+                )
+
+            data["audio_player_ui_visible"] = bool(
+                page.get_by_text(re.compile(r"Download\s+now", re.I)).count()
+                or page.locator("audio,video").count()
+            )
+            page.wait_for_timeout(2500)
+            result_masks = [editor]
+            try:
+                preview_text = page.get_by_text(re.compile(re.escape(SAMPLE_TEXT[:48]), re.I)).first
+                if preview_text.is_visible():
+                    result_masks.append(preview_text)
+            except Exception:
+                pass
+            page.screenshot(path=str(RESULT_SHOT),full_page=False,animations="disabled",mask=result_masks)
+
             raw=capture.get("body") or ""
             ct=(capture.get("content_type") or "").lower()
             response={"status":capture.get("status"),"status_text":capture.get("status_text"),"ok":capture.get("ok"),"content_type":capture.get("content_type"),"content_length_header":capture.get("content_length"),"body_bytes":capture.get("body_bytes",len(raw.encode())),"clone_error":capture.get("clone_error"),"fetch_error":capture.get("fetch_error"),"audio_urls":[],"embedded_audio":[],"schema":[],"status_fields":{},"parse_error":None}
@@ -499,14 +517,16 @@ def main() -> int:
             data["media_responses"]=checked_media; data["media_resource_entries"]=resources; data["failed_media_requests"]=failed_media
             data["notes"] += [
                 "Speech generation was triggered by filling the visible editor and clicking Generate Speech.",
-                "The page-owned POST /api/v2/tts/generate response was cloned and read in the background; its original Response was returned unchanged.",
+                "Playwright observed the page-owned POST /api/v2/tts/generate response at the network layer, capturing either Fetch or XMLHttpRequest without creating a second request.",
                 "The exact story text and sign value were excluded from the report; URL query parameters were removed.",
-                "NoteGPT success envelopes are checked for data.audio_url; an audio_url is treated as evidence of an established generated-file location, not proof that the player has fetched it.",
+                "NoteGPT success envelopes are checked for data.audio_url; code 100000 with an audio_url is sufficient evidence that speech generation succeeded.",
+                "The WAV URL is stored in the diagnostic report so it can be opened directly even when NoteGPT uses a custom modal player or does not expose a standard audio element.",
                 "No audio file was created. Any response/media bytes inspected stayed temporarily in memory.",
             ]
-            audio_evidence=bool(response["audio_urls"] or response["embedded_audio"] or checked_media or blobs or any(x.get("src") or x.get("current_src") or x.get("duration_seconds") is not None for x in audio_elements))
+            audio_evidence=bool((str(response.get("api_code")) == "100000" and response.get("audio_url")) or response["embedded_audio"] or checked_media or blobs or any(x.get("src") or x.get("current_src") or x.get("duration_seconds") is not None for x in audio_elements))
             if capture.get("fetch_error"): conclusion=f"The page-owned generation fetch failed before an HTTP response: {capture['fetch_error']}"
             elif not capture.get("ok"): conclusion=f"NoteGPT's generation endpoint returned HTTP {capture.get('status')}; generation did not report success."
+            elif response.get("api_code") == 100000 and response.get("audio_url"): conclusion=f"NoteGPT generation succeeded (code {response.get('api_code')}, message {response.get('api_message')}); its generated WAV URL was returned. The audio URL is recorded below. A player/media request is supplementary evidence, not a condition for success."
             elif response["embedded_audio"]: conclusion="Audio-like bytes or base64 audio were found in the generation response itself; their structure was inspected in memory."
             elif response["audio_urls"] and checked_media: conclusion="NoteGPT returned an audio URL in its generation JSON and the browser subsequently fetched a media response. The media body was inspected in memory; no audio file was saved."
             elif response["audio_urls"] and audio_elements: conclusion="NoteGPT returned an audio URL and the page exposed an audio player/source. The generation-to-player path is established, though a media response body may not have been captured in this run."
@@ -523,12 +543,11 @@ def main() -> int:
         except Exception as exc:
             data["error"]=str(exc); data["captured_at_utc"]=utc_now()
             try:
-                if page.url and page.url!="about:blank": page.screenshot(path=str(RESULT_SHOT),full_page=True,animations="disabled")
-                if "generation_request" not in data:
-                    found=page.evaluate("() => window.__ngDiagCaptures||[]")
-                    if found:
-                        c=found[-1]; data["generation_request"]={"matched":True,**(c.get("request") or {}),"done":c.get("done")}
-                        data["generation_response"]={"status":c.get("status"),"ok":c.get("ok"),"content_type":c.get("content_type"),"body_bytes":c.get("body_bytes"),"clone_error":c.get("clone_error"),"fetch_error":c.get("fetch_error"),"raw_body_saved":False}
+                if page.url and page.url!="about:blank": page.screenshot(path=str(RESULT_SHOT),full_page=False,animations="disabled")
+                if tts_api_responses and "generation_request" not in data:
+                    last_response = tts_api_responses[-1]
+                    data["generation_request"] = {"matched": True, **summarize_tts_request(last_response.request)}
+                    data["generation_response"] = {"status": last_response.status, "ok": last_response.ok, "content_type": last_response.headers.get("content-type"), "response_observer": "Playwright network response event", "raw_body_saved": False}
                 data.setdefault("conclusion","Workflow stopped before a complete diagnostic report was produced.")
                 write_reports(data)
             except Exception as save_error: print(f"Could not save partial report: {save_error}",file=sys.stderr)
