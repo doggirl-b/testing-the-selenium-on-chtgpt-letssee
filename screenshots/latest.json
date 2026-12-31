@@ -1,0 +1,13 @@
+{
+  "requested_url": "https://elevenlabs.io/",
+  "final_url": "https://elevenlabs.io/",
+  "page_title": "Free AI Voice Generator & Voice Agents Platform | ElevenLabs",
+  "http_status": 200,
+  "captured_at_utc": "2026-12-31T06:52:26.567133+00:00",
+  "viewport": {
+    "width": 1440,
+    "height": 1200
+  },
+  "browser": "Chromium (headless)",
+  "screenshot": "screenshots/elevenlabs-homepage.png"
+}
