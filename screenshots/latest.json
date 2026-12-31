@@ -1,35 +1,35 @@
 {
   "requested_url": "https://elevenlabs.io/",
   "browser": "Chromium (headless)",
+  "capture_method": "document-start window.fetch interceptor; cloned response read in background",
   "viewport": {
     "width": 1440,
     "height": 1200
   },
-  "captured_at_utc": "2026-12-31T07:26:09.506052+00:00",
+  "captured_at_utc": "2026-12-31T07:37:31.853646+00:00",
   "homepage_screenshot": "screenshots/elevenlabs-homepage.png",
   "text_to_speech_screenshot": "screenshots/elevenlabs-text-to-speech.png",
   "play_screenshot": "screenshots/elevenlabs-text-to-speech-played.png",
   "audio_file": "audio/elevenlabs-play.mp3",
-  "error": "The TTS stream returned HTTP 401: {\"detail\":{\"status\":\"detected_unusual_activity\",\"message\":\"Unusual activity has been detected on your account, so Free Tier access has been disabled. This can be triggered by using a proxy or VPN, or by creating multiple free accounts. Please upgrade to a paid subscription to continue.\"}}",
+  "error": "The page's TTS fetch returned HTTP 401.",
   "observed_tts_requests": [
     {
       "method": "POST",
-      "url": "https://api.elevenlabs.io/v1/text-to-speech/NOpBlnGInO9m6vDvFkFC/stream/with-timestamps/anonymous"
+      "url": "https://api.elevenlabs.io/v1/text-to-speech/NOpBlnGInO9m6vDvFkFC/stream/with-timestamps/anonymous",
+      "status": 401,
+      "done": true
     }
   ],
   "network_capture": {
+    "capture_method": "window.fetch wrapper; original response returned untouched",
     "matched": true,
     "method": "POST",
     "url": "https://api.elevenlabs.io/v1/text-to-speech/NOpBlnGInO9m6vDvFkFC/stream/with-timestamps/anonymous",
     "http_status": 401,
+    "ok": false,
     "content_type": "application/json",
-    "request_header_presence": {
-      "authorization": false,
-      "xi-api-key": false,
-      "cookie": false,
-      "origin": false,
-      "referer": true
-    },
+    "response_bytes": 289,
+    "clone_read_error": null,
     "response_error_body": "{\"detail\":{\"status\":\"detected_unusual_activity\",\"message\":\"Unusual activity has been detected on your account, so Free Tier access has been disabled. This can be triggered by using a proxy or VPN, or by creating multiple free accounts. Please upgrade to a paid subscription to continue.\"}}"
   }
 }
