@@ -3,11 +3,18 @@
   "final_url": "https://elevenlabs.io/",
   "page_title": "Free AI Voice Generator & Voice Agents Platform | ElevenLabs",
   "http_status": 200,
-  "captured_at_utc": "2026-12-31T06:52:26.567133+00:00",
+  "captured_at_utc": "2026-12-31T07:09:33.778673+00:00",
   "viewport": {
     "width": 1440,
     "height": 1200
   },
   "browser": "Chromium (headless)",
-  "screenshot": "screenshots/elevenlabs-homepage.png"
+  "homepage_screenshot": "screenshots/elevenlabs-homepage.png",
+  "interaction": {
+    "action": "click tab",
+    "role": "tab",
+    "accessible_name": "Text to Speech",
+    "selected": true,
+    "screenshot": "screenshots/elevenlabs-text-to-speech.png"
+  }
 }
