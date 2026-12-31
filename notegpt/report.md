@@ -1,10 +1,16 @@
 # NoteGPT Text-to-Speech diagnostic
 
-- Captured: `2026-12-31T08:50:07.909817+00:00`
+- Captured: `2026-12-31T09:00:29.156303+00:00`
 - Generation request matched: `False`
 - Request: `? `
 - HTTP status: `not received`
 - Response type: `unknown`
+- API application code/message: `n/a` / `n/a`
+- Returned audio extension: `unknown`
+- Conversation ID present: `False` (value omitted)
+- API application code/message: `n/a` / `n/a`
+- Returned audio extension: `unknown`
+- Conversation ID present: `False` (value omitted)
 - Audio URL candidates: `0`
 - Embedded audio candidates: `0`
 - Follow-up media responses: `0`
