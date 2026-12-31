@@ -1,0 +1,27 @@
+{
+  "report_version": "1.0.0",
+  "requested_url": "https://notegpt.io/text-to-speech",
+  "browser": "Chromium (headless)",
+  "capture_method": "UI action + document-start fetch clone observer + media response/player inspection",
+  "captured_at_utc": "2026-12-31T08:50:07.909817+00:00",
+  "sample_text_length": 572,
+  "privacy": {
+    "text_saved": false,
+    "sign_value_saved": false,
+    "query_parameters_saved": false,
+    "audio_file_saved": false
+  },
+  "screenshots": {
+    "page": "notegpt/page.png",
+    "before_generate": "notegpt/before-generate.png",
+    "after_generate": "notegpt/after-generate.png"
+  },
+  "notes": [],
+  "page": {
+    "final_url": "https://notegpt.io/text-to-speech",
+    "title": "Text to Speech: Natural-Sounding AI Speech Online Free Unlimited",
+    "http_status": 200
+  },
+  "error": "Locator.wait_for: Timeout 30000ms exceeded.\nCall log:\n  - waiting for get_by_role(\"button\", name=\"Generate Speech\", exact=True).first to be visible\n",
+  "conclusion": "Workflow stopped before a complete diagnostic report was produced."
+}
