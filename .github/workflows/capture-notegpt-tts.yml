@@ -3,8 +3,8 @@ name: NoteGPT Text-to-Speech Diagnostic
 on:
   workflow_dispatch:
     inputs:
-      script_text:
-        description: "Paste the narration to generate. The text is not written to reports or committed."
+      script_text_b64:
+        description: "Paste the Base64 UTF-8 narration file content. This preserves line breaks; decoded text is not written to reports or committed."
         required: true
         type: string
 
@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 30
     env:
       TARGET_URL: https://notegpt.io/text-to-speech
-      NOTEGPT_INPUT_TEXT: ${{ inputs.script_text }}
+      NOTEGPT_INPUT_TEXT_B64: ${{ inputs.script_text_b64 }}
 
     steps:
       - name: Check out repository
