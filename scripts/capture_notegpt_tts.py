@@ -626,7 +626,21 @@ def main() -> int:
                     "No audio URL was returned in this run; sign-in is required for this input/session."
                 )
             try:
-                if page.url and page.url!="about:blank": page.screenshot(path=str(RESULT_SHOT),full_page=False,animations="disabled")
+                if page.url and page.url!="about:blank":
+                    exception_masks = []
+                    try:
+                        exception_editor = page.locator('[contenteditable="true"]').first
+                        if exception_editor.count():
+                            exception_masks.append(exception_editor)
+                        preview = page.get_by_text(re.compile(re.escape(SAMPLE_TEXT[:48]), re.I)).first
+                        if preview.count() and preview.is_visible():
+                            exception_masks.append(preview)
+                    except Exception:
+                        pass
+                    page.screenshot(
+                        path=str(RESULT_SHOT), full_page=False,
+                        animations="disabled", mask=exception_masks
+                    )
                 if tts_api_responses and "generation_request" not in data:
                     last_response = tts_api_responses[-1]
                     data["generation_request"] = {"matched": True, **summarize_tts_request(last_response.request)}
