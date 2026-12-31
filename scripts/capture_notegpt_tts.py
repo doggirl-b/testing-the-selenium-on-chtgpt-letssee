@@ -26,14 +26,16 @@ INPUT_SHOT = OUT / "before-generate.png"
 RESULT_SHOT = OUT / "after-generate.png"
 JSON_REPORT = OUT / "latest.json"
 TEXT_REPORT = OUT / "report.md"
-GENERATE_TIMEOUT_MS = 1_200_000
+GENERATE_TIMEOUT_MS = 300_000
 MEDIA_WAIT_MS = 15_000
 MAX_MEDIA_BYTES = 64 * 1024 * 1024
 
-# Exact-size ASCII test payload. ASCII keeps Python and browser character counts
-# identical, and the 100-character sentence repeats to exactly 100,000 chars.
+# A script can be supplied through NOTEGPT_INPUT_TEXT. It is kept in memory
+# only and is never written into diagnostic reports or screenshots.
 MAX_TEXT_CHARACTERS = 100_000
-TEST_TEXT_LENGTH = int(os.getenv("TEST_TEXT_LENGTH", str(MAX_TEXT_CHARACTERS)))
+CUSTOM_INPUT_TEXT = os.getenv("NOTEGPT_INPUT_TEXT")
+TEST_TEXT_LENGTH = int(os.getenv("TEST_TEXT_LENGTH", "572"))
+
 if not 1 <= TEST_TEXT_LENGTH <= MAX_TEXT_CHARACTERS:
     raise ValueError(f"TEST_TEXT_LENGTH must be between 1 and {MAX_TEXT_CHARACTERS}")
 
@@ -50,7 +52,15 @@ def build_test_text(target: int) -> str:
     return TEST_SENTENCE * repeats + TEST_SENTENCE[:remainder]
 
 
-SAMPLE_TEXT = build_test_text(TEST_TEXT_LENGTH)
+SAMPLE_TEXT = CUSTOM_INPUT_TEXT if CUSTOM_INPUT_TEXT is not None else build_test_text(TEST_TEXT_LENGTH)
+if not SAMPLE_TEXT.strip():
+    raise ValueError("The narration text is empty.")
+if len(SAMPLE_TEXT) > MAX_TEXT_CHARACTERS:
+    raise ValueError(
+        f"Input has {len(SAMPLE_TEXT)} characters; NoteGPT's displayed limit is "
+        f"{MAX_TEXT_CHARACTERS}."
+    )
+IS_CUSTOM_INPUT = CUSTOM_INPUT_TEXT is not None
 
 # Observe the site's own request at document start. The body is summarized,
 # the sign value and submitted text are not stored, and the clone is read async.
@@ -387,8 +397,8 @@ def main() -> int:
         "report_version":"1.1.0", "requested_url":TARGET_URL,
         "browser":"Chromium (headless)",
         "capture_method":"UI action + Playwright network response event for POST /api/v2/tts/generate + media response/player inspection",
-        "captured_at_utc":utc_now(), "sample_text_length":len(SAMPLE_TEXT), "sample_word_count":len(SAMPLE_TEXT.split()), "declared_ui_limit":MAX_TEXT_CHARACTERS,
-        "privacy":{"text_saved":False,"test_text_is_synthetic":True,"sign_value_saved":False,"query_parameters_saved":False,"audio_file_saved":False},
+        "captured_at_utc":utc_now(), "sample_text_length":len(SAMPLE_TEXT), "sample_word_count":len(SAMPLE_TEXT.split()), "declared_ui_limit":MAX_TEXT_CHARACTERS, "input_source":"manual workflow input" if IS_CUSTOM_INPUT else "synthetic local sample",
+        "privacy":{"text_saved":False,"sign_value_saved":False,"query_parameters_saved":False,"audio_file_saved":False},
         "screenshots":{"page":str(PAGE_SHOT),"before_generate":str(INPUT_SHOT),"after_generate":str(RESULT_SHOT)}, "notes":[],
     }
     media_responses=[]; failed_media=[]; tts_api_responses=[]
@@ -436,7 +446,7 @@ def main() -> int:
             actual_editor_length = editor.evaluate("(el) => (el.textContent || '').length")
             counter_text = read_character_counter(page)
             data["input_preflight"] = {
-                "target_characters": TEST_TEXT_LENGTH,
+                "target_characters": len(SAMPLE_TEXT),
                 "editor_text_characters": actual_editor_length,
                 "whitespace_separated_word_count": len(SAMPLE_TEXT.split()),
                 "character_counter": counter_text,
@@ -447,9 +457,9 @@ def main() -> int:
                 f"Editor preflight: {actual_editor_length}/{MAX_TEXT_CHARACTERS} characters; "
                 f"{len(SAMPLE_TEXT.split())} whitespace-separated words; counter={counter_text!r}"
             )
-            if actual_editor_length != TEST_TEXT_LENGTH:
+            if actual_editor_length != len(SAMPLE_TEXT):
                 raise RuntimeError(
-                    f"Editor accepted {actual_editor_length} characters, not the requested {TEST_TEXT_LENGTH}; "
+                    f"Editor accepted {actual_editor_length} characters, not the requested {len(SAMPLE_TEXT)}; "
                     "generation was not submitted."
                 )
             page.screenshot(path=str(INPUT_SHOT),full_page=False,animations="disabled",mask=[editor])
@@ -505,10 +515,10 @@ def main() -> int:
                 "done": True,
                 "observer": "Playwright network response event (captures Fetch and XHR)",
             }
-            if capture["request"].get("text_length") != TEST_TEXT_LENGTH:
+            if capture["request"].get("text_length") != len(SAMPLE_TEXT):
                 data["notes"].append(
                     f"Request body text length was {capture['request'].get('text_length')}, "
-                    f"expected {TEST_TEXT_LENGTH}."
+                    f"expected {len(SAMPLE_TEXT)}."
                 )
 
             # The API response is the primary success signal. NoteGPT may use
@@ -588,7 +598,7 @@ def main() -> int:
                 raise RuntimeError(f"NoteGPT generation returned HTTP {capture.get('status')}")
             if str(response.get("api_code")) != "100000" or not response.get("audio_url"):
                 raise RuntimeError(
-                    "The 100,000-character boundary test did not receive NoteGPT's success code "
+                    "The submitted narration did not receive NoteGPT's success code "
                     "100000 together with data.audio_url. Check the recorded API code/message; "
                     "the UI accepting the text alone is not proof of successful generation."
                 )
@@ -597,6 +607,17 @@ def main() -> int:
             return 0
         except Exception as exc:
             data["error"]=str(exc); data["captured_at_utc"]=utc_now()
+            try:
+                data["sign_in_prompt_visible"] = bool(
+                    page.get_by_text(re.compile(r"Sign In to get", re.I)).count()
+                ) if page.url and page.url != "about:blank" else False
+            except Exception:
+                data["sign_in_prompt_visible"] = False
+            if data.get("sign_in_prompt_visible"):
+                data["conclusion"] = (
+                    "NoteGPT displayed a sign-in prompt before the generation request was sent. "
+                    "No audio URL was returned in this run; sign-in is required for this input/session."
+                )
             try:
                 if page.url and page.url!="about:blank": page.screenshot(path=str(RESULT_SHOT),full_page=False,animations="disabled")
                 if tts_api_responses and "generation_request" not in data:
