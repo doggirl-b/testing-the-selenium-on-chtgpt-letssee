@@ -451,7 +451,7 @@ def main() -> int:
                 "whitespace_separated_word_count": len(SAMPLE_TEXT.split()),
                 "character_counter": counter_text,
                 "ascii_only": SAMPLE_TEXT.isascii(),
-                "matches_requested_length": actual_editor_length == TEST_TEXT_LENGTH,
+                "matches_requested_length": actual_editor_length == len(SAMPLE_TEXT),
             }
             print(
                 f"Editor preflight: {actual_editor_length}/{MAX_TEXT_CHARACTERS} characters; "
@@ -602,7 +602,7 @@ def main() -> int:
                     "100000 together with data.audio_url. Check the recorded API code/message; "
                     "the UI accepting the text alone is not proof of successful generation."
                 )
-            if capture["request"].get("text_length") != TEST_TEXT_LENGTH:
+            if capture["request"].get("text_length") != len(SAMPLE_TEXT):
                 raise RuntimeError("The browser request did not contain the full requested test text.")
             return 0
         except Exception as exc:
