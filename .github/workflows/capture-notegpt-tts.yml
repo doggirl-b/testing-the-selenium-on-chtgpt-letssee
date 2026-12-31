@@ -1,0 +1,103 @@
+name: NoteGPT Text-to-Speech Diagnostic
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/capture-notegpt-tts.yml"
+      - "requirements.txt"
+      - "scripts/capture_notegpt_tts.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notegpt-tts-diagnostic
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    name: Generate NoteGPT speech and inspect audio delivery
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_URL: https://notegpt.io/text-to-speech
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Validate Python syntax
+        run: python -m py_compile scripts/capture_notegpt_tts.py
+
+      - name: Install headless Chromium and system dependencies
+        run: python -m playwright install --with-deps chromium
+
+      - name: Open NoteGPT and generate speech
+        id: capture
+        run: python scripts/capture_notegpt_tts.py
+
+      - name: Print diagnostic report
+        if: always()
+        run: |
+          if [ -f notegpt/report.md ]; then
+            cat notegpt/report.md
+          else
+            echo "No NoteGPT report was produced."
+          fi
+          if [ -f notegpt/latest.json ]; then
+            echo ""
+            echo "### Structured diagnostic metadata"
+            python -m json.tool notegpt/latest.json
+          fi
+
+      - name: Upload NoteGPT diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: notegpt-tts-diagnostic
+          path: notegpt/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Commit screenshots and diagnostic report
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- notegpt/
+          if git diff --cached --quiet; then
+            echo "No NoteGPT diagnostic files changed; no commit is needed."
+          else
+            git commit -m "Save NoteGPT TTS diagnostic report"
+            git push
+          fi
+
+      - name: Add result links to run summary
+        if: always()
+        run: |
+          echo "## NoteGPT TTS diagnostic" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f notegpt/report.md ]; then
+            cat notegpt/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No report was produced. Check the capture step logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Structured JSON report: https://github.com/$GITHUB_REPOSITORY/blob/main/notegpt/latest.json" >> "$GITHUB_STEP_SUMMARY"
