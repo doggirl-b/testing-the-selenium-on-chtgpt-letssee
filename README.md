@@ -31,3 +31,14 @@ Requires Python 3.10 or newer.
     NOTEGPT_INPUT_TEXT="Your narration text here" python scripts/capture_notegpt_tts.py
 
 The local fallback uses a small synthetic sample if NOTEGPT_INPUT_TEXT is not set. The webpage's own UI and browser session are used; no API key is added and no separate TTS request is constructed.
+
+## Find the guest character threshold
+
+Use the separate [NoteGPT Guest Character Ladder workflow](https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/actions/workflows/notegpt-character-ladder.yml) to test synthetic inputs at 500, 1,000, 1,500 characters, and so on.
+
+- All attempts run sequentially in one job, one browser context, and one runner network route. No IP rotation or parallel matrix is used.
+- The first pass is capped at 5,000 characters (10 possible attempts). Choose a lower maximum from the workflow input when appropriate.
+- If the "Sign In to get ... free quotas per month" prompt appears, the script records that size as a failure immediately and stops. It does not wait for the TTS API timeout and does not retry.
+- A size counts as successful only when the actual request contains the expected number of characters and NoteGPT returns application code 100000 plus an audio URL.
+- Every successful generation may consume a TTS quota. Use this ladder only when you are comfortable making up to the selected number of generation attempts.
+- The report and masked screenshots are uploaded as a 14-day Actions artifact. No audio file or synthetic source text is saved.
