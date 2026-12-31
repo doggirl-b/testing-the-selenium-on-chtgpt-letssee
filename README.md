@@ -1,34 +1,35 @@
-# ElevenLabs Homepage Screenshot
+# ElevenLabs TTS Capture
 
-A small GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs.io/) in a headless Chromium browser, captures the homepage, clicks the **Text to Speech** demo tab, and saves both screenshots in this repository.
+A GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs.io/) in headless Chromium, selects the **Text to Speech** demo, clicks **Play**, captures the matching TTS network response, reconstructs the MP3, and saves the results in this repository.
 
-## Latest screenshots
+## Latest captures
 
 - [Homepage screenshot](screenshots/elevenlabs-homepage.png)
 - [Text to Speech tab screenshot](screenshots/elevenlabs-text-to-speech.png)
-- [Latest capture metadata](screenshots/latest.json)
+- [After clicking Play](screenshots/elevenlabs-text-to-speech-played.png)
+- [Reconstructed MP3 audio](audio/elevenlabs-play.mp3)
+- [Capture and network metadata](screenshots/latest.json)
 
-The metadata includes the final URL, page title, HTTP status, capture time, viewport, and whether the Text to Speech tab was successfully selected.
+## How the audio capture works
+
+1. Playwright opens `https://elevenlabs.io/` and selects the accessible tab named `Text to Speech`.
+2. It waits for the visible `button[aria-label="Play"]` and arms a network-response waiter before clicking it.
+3. It waits up to three minutes for a response whose URL contains both `/v1/text-to-speech/` and `/stream/with-timestamps/`.
+4. It reads the completed response body, parses the streamed JSON chunks, decodes every `audio_base64` value, and concatenates the audio bytes.
+5. It looks for the sentinel phrase `You can cut this sentence.` in the alignment data. When found, it applies the same approximate MP3 trim and 150 ms padding as the supplied Tampermonkey script. When the phrase or alignment is absent, it keeps the complete audio.
+6. It saves the reconstructed MP3 and metadata, including the matched request path, response status, chunk counts, and trim details.
+
+The query string is omitted from the stored request URL to avoid persisting request tokens. Request bodies and generated text are not stored.
 
 ## Run it
 
-1. Open the **Actions** tab in this repository.
+1. Open the **Actions** tab.
 2. Select **Capture ElevenLabs Homepage**.
 3. Select **Run workflow**.
 
-The workflow also runs once per day, and when its browser-capture code or workflow configuration changes on `main`.
+The workflow also runs daily and when the capture script or workflow configuration changes on `main`.
 
-## How it works
-
-- Python + Playwright controls headless Chromium.
-- The browser opens `https://elevenlabs.io/` at a 1440 × 1200 desktop viewport.
-- It saves a baseline homepage screenshot.
-- It finds the accessible tab named `Text to Speech`, clicks it, and verifies that it is selected.
-- It saves a second screenshot after the tab is selected.
-- Both screenshots and the capture metadata are committed to `main`.
-- A workflow artifact is also uploaded and retained for 14 days.
-
-No repository secrets are required. The workflow uses the built-in `GITHUB_TOKEN` with repository-content write permission.
+The screenshots and audio are committed to `main`. A backup workflow artifact is retained for 14 days.
 
 ## Run locally
 
@@ -40,8 +41,8 @@ python -m playwright install chromium
 python scripts/capture_screenshot.py
 ```
 
-The screenshots are written to the `screenshots/` directory.
+Outputs are written to `screenshots/` and `audio/`.
 
 ## Change the target
 
-Set the `TARGET_URL` environment variable when running locally, or update the `TARGET_URL` value in the workflow file.
+Set the `TARGET_URL` environment variable locally, or update the `TARGET_URL` value in the workflow file.
