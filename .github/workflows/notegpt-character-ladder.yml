@@ -1,6 +1,14 @@
 name: NoteGPT Guest Character Ladder
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/notegpt-character-ladder.yml"
+      - "scripts/test_notegpt_length_ladder.py"
+      - "scripts/capture_notegpt_tts.py"
+      - "requirements.txt"
   workflow_dispatch:
     inputs:
       max_characters:
@@ -23,7 +31,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    if: github.event_name == 'push'
+    name: Validate ladder code without generating speech
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Validate Python syntax
+        run: |
+          python -m py_compile scripts/capture_notegpt_tts.py
+          python -m py_compile scripts/test_notegpt_length_ladder.py
+
   ladder:
+    if: github.event_name == 'workflow_dispatch'
     name: Test NoteGPT guest character threshold
     runs-on: ubuntu-latest
     timeout-minutes: 20
