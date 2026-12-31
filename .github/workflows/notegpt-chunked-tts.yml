@@ -1,21 +1,20 @@
 name: NoteGPT Chunked Narration Audio
 
 on:
-  push:
-    branches:
-      - "notegpt-chunked-tts-*"
-    paths:
-      - ".github/workflows/notegpt-chunked-tts.yml"
-      - "notegpt/source_script.txt"
-      - "scripts/capture_notegpt_tts.py"
-      - "scripts/generate_notegpt_chunks.py"
-      - "requirements.txt"
+  workflow_dispatch:
+    inputs:
+      resume_run_id:
+        description: "Previous run containing already completed chunks"
+        required: true
+        default: "52952211297"
+        type: string
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
-  group: notegpt-chunked-audio-${{ github.ref }}
+  group: notegpt-chunked-audio-manual
   cancel-in-progress: false
 
 jobs:
@@ -59,8 +58,28 @@ jobs:
       - name: Install headless Chromium
         run: python -m playwright install --with-deps chromium
 
-      - name: Generate each chunk with transient-failure retries and combine audio
+      - name: Restore previously successful chunk WAVs
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_run_id }}
+          name: notegpt-chunked-audio-${{ inputs.resume_run_id }}
+          path: notegpt/chunked
+
+      - name: Require an authenticated NoteGPT session
+        env:
+          NOTEGPT_STORAGE_STATE_B64: ${{ secrets.NOTEGPT_STORAGE_STATE_B64 }}
+        run: |
+          if [ -z "$NOTEGPT_STORAGE_STATE_B64" ]; then
+            echo "::error::Add the NOTEGPT_STORAGE_STATE_B64 repository Actions secret before starting this workflow."
+            exit 1
+          fi
+
+      - name: Generate remaining chunks and combine audio
         id: generate
+        env:
+          NOTEGPT_STORAGE_STATE_B64: ${{ secrets.NOTEGPT_STORAGE_STATE_B64 }}
         run: python scripts/generate_notegpt_chunks.py
 
       - name: Upload chunk WAVs, reports, and final MP3
