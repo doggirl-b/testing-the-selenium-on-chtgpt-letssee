@@ -1,12 +1,14 @@
 # ElevenLabs Homepage Screenshot
 
-A small GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs.io/) in a headless Chromium browser and saves a screenshot in this repository.
+A small GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs.io/) in a headless Chromium browser, captures the homepage, clicks the **Text to Speech** demo tab, and saves both screenshots in this repository.
 
-## Latest screenshot
+## Latest screenshots
 
-Open [screenshots/elevenlabs-homepage.png](screenshots/elevenlabs-homepage.png) to see the most recently captured desktop viewport.
+- [Homepage screenshot](screenshots/elevenlabs-homepage.png)
+- [Text to Speech tab screenshot](screenshots/elevenlabs-text-to-speech.png)
+- [Latest capture metadata](screenshots/latest.json)
 
-Capture details are written to [screenshots/latest.json](screenshots/latest.json), including the page title, final URL, HTTP status, and UTC capture time.
+The metadata includes the final URL, page title, HTTP status, capture time, viewport, and whether the Text to Speech tab was successfully selected.
 
 ## Run it
 
@@ -20,8 +22,11 @@ The workflow also runs once per day, and when its browser-capture code or workfl
 
 - Python + Playwright controls headless Chromium.
 - The browser opens `https://elevenlabs.io/` at a 1440 × 1200 desktop viewport.
-- The screenshot and capture metadata are committed to `main`.
-- The workflow only creates a commit when the screenshot or metadata has changed.
+- It saves a baseline homepage screenshot.
+- It finds the accessible tab named `Text to Speech`, clicks it, and verifies that it is selected.
+- It saves a second screenshot after the tab is selected.
+- Both screenshots and the capture metadata are committed to `main`.
+- A workflow artifact is also uploaded and retained for 14 days.
 
 No repository secrets are required. The workflow uses the built-in `GITHUB_TOKEN` with repository-content write permission.
 
@@ -35,7 +40,7 @@ python -m playwright install chromium
 python scripts/capture_screenshot.py
 ```
 
-The screenshot is written to `screenshots/elevenlabs-homepage.png`.
+The screenshots are written to the `screenshots/` directory.
 
 ## Change the target
 

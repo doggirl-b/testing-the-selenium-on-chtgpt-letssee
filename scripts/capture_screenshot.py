@@ -1,4 +1,4 @@
-"""Capture the ElevenLabs homepage using headless Chromium."""
+"""Capture the ElevenLabs homepage and its Text to Speech demo tab."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ from playwright.sync_api import sync_playwright
 
 TARGET_URL = os.environ.get("TARGET_URL", "https://elevenlabs.io/")
 SCREENSHOT_DIR = Path("screenshots")
-SCREENSHOT_PATH = SCREENSHOT_DIR / "elevenlabs-homepage.png"
+HOMEPAGE_SCREENSHOT = SCREENSHOT_DIR / "elevenlabs-homepage.png"
+TAB_SCREENSHOT = SCREENSHOT_DIR / "elevenlabs-text-to-speech.png"
 METADATA_PATH = SCREENSHOT_DIR / "latest.json"
 VIEWPORT = {"width": 1440, "height": 1200}
 
@@ -37,22 +38,46 @@ def main() -> int:
             timeout=60_000,
         )
 
-        # Some marketing sites keep analytics or other requests open indefinitely.
-        # A network-idle timeout should not prevent us from capturing the page.
+        # Marketing sites may keep analytics or other requests open indefinitely.
+        # A network-idle timeout must not prevent the screenshots.
         try:
             page.wait_for_load_state("networkidle", timeout=15_000)
         except PlaywrightTimeoutError:
             print("Network did not become idle; continuing with the rendered page.")
 
-        # Give client-side content and fonts a moment to settle.
         try:
             page.evaluate("() => document.fonts.ready.then(() => true)")
-        except Exception as exc:  # noqa: BLE001 - screenshot should still be attempted
+        except Exception as exc:  # noqa: BLE001 - screenshots should still be attempted
             print(f"Font readiness check was skipped: {exc}")
 
         page.wait_for_timeout(2_500)
+
+        # Keep a baseline homepage screenshot before interacting with the demo.
         page.screenshot(
-            path=str(SCREENSHOT_PATH),
+            path=str(HOMEPAGE_SCREENSHOT),
+            full_page=False,
+            animations="disabled",
+        )
+
+        # Use the accessible tab name instead of the generated React/Aria ID.
+        # This is more stable across page renders and deployments.
+        tab = page.get_by_role("tab", name="Text to Speech", exact=True)
+        tab.wait_for(state="visible", timeout=30_000)
+        tab.click(timeout=15_000)
+
+        # Verify that the requested tab really became active before capturing it.
+        page.wait_for_function(
+            """() => Array.from(document.querySelectorAll('[role="tab"]'))
+                .some((element) =>
+                    element.innerText.trim() === "Text to Speech" &&
+                    element.getAttribute("aria-selected") === "true"
+                )""",
+            timeout=15_000,
+        )
+        page.wait_for_timeout(1_000)
+
+        page.screenshot(
+            path=str(TAB_SCREENSHOT),
             full_page=False,
             animations="disabled",
         )
@@ -66,7 +91,14 @@ def main() -> int:
             "captured_at_utc": datetime.now(timezone.utc).isoformat(),
             "viewport": VIEWPORT,
             "browser": "Chromium (headless)",
-            "screenshot": str(SCREENSHOT_PATH),
+            "homepage_screenshot": str(HOMEPAGE_SCREENSHOT),
+            "interaction": {
+                "action": "click tab",
+                "role": "tab",
+                "accessible_name": "Text to Speech",
+                "selected": True,
+                "screenshot": str(TAB_SCREENSHOT),
+            },
         }
 
         METADATA_PATH.write_text(
@@ -79,7 +111,7 @@ def main() -> int:
         if status_code is not None and status_code >= 400:
             print(
                 f"WARNING: The website returned HTTP {status_code}. "
-                "The screenshot was still saved so the response can be inspected."
+                "The screenshots were still saved for inspection."
             )
 
         browser.close()
