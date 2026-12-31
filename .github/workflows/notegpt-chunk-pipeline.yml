@@ -7,12 +7,6 @@ on:
     paths:
       - ".github/workflows/notegpt-chunk-pipeline.yml"
       - "notegpt/source_script.txt"
-      - "scripts/split_notegpt_script.py"
-      - "scripts/prepare_notegpt_pipeline.py"
-      - "scripts/generate_notegpt_chunk.py"
-      - "scripts/record_notegpt_chunk.py"
-      - "scripts/dispatch_notegpt_pipeline.py"
-      - "scripts/assemble_notegpt_audio.py"
   workflow_dispatch:
     inputs:
       mode:
@@ -65,6 +59,14 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+
+      - name: Install Playwright dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Install Chromium and browser dependencies
+        run: python -m playwright install --with-deps chromium
 
       - name: Initialize this workflow run
         id: init
