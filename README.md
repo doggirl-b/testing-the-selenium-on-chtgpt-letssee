@@ -1,25 +1,26 @@
 # NoteGPT Text-to-Speech Diagnostic
 
-This workflow generates audio from narration supplied at run time, then captures the exact audio URL returned by NoteGPT.
+This workflow generates speech from a narration supplied at run time and captures the exact audio URL returned by NoteGPT.
 
 ## Run a narration
 
-1. Open the [Actions tab](https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/actions/workflows/capture-notegpt-tts.yml).
+1. Open the [Actions workflow page](https://github.com/doggirl-b/testing-the-selenium-on-chtgpt-letssee/actions/workflows/capture-notegpt-tts.yml).
 2. Select **Run workflow**.
-3. Paste your narration into the **script_text** input and start the workflow.
-4. The browser opens NoteGPT, fills the visible text editor, checks the editor's character count, and clicks **Generate Speech** once.
-5. Playwright observes NoteGPT's own POST /api/v2/tts/generate response. This captures Fetch and XMLHttpRequest and does not create a second generation request.
-6. The report records the request character count, NoteGPT response code, exact audio URL, player metadata, and any sign-in prompt.
+3. Open the supplied Base64 text file in a text editor, copy its entire one-line contents, and paste them into **script_text_b64**.
+4. Start the workflow.
+5. The browser opens NoteGPT, decodes the narration in memory, fills the visible text editor, checks the character count, and clicks **Generate Speech** once.
+6. Playwright observes NoteGPT's own POST /api/v2/tts/generate response. This captures Fetch and XMLHttpRequest; it does not create a second generation request.
+7. The report records character/word counts, NoteGPT's response code, exact audio URL, player metadata, and any sign-in prompt. The narration itself is not written to report files or logs.
 
-The script enforces the displayed 100,000-character ceiling before submitting. It does not assume the text-box counter proves generation succeeded: a successful run requires NoteGPT's application code 100000 and data.audio_url.
+The script enforces NoteGPT's displayed 100,000-character ceiling before submitting. A successful run requires NoteGPT's application code 100000 and data.audio_url; the text-box counter alone is not treated as proof of generation.
 
 ## Privacy and storage
 
-The narration is passed to the runner as a workflow input. The Python script keeps it in memory, masks the editor in screenshots, and does not write the narration into report files or logs. Do not submit passwords, API keys, or other secrets. This repository is public, so avoid entering confidential material into workflow inputs.
+The narration is passed to the runner as a Base64 workflow input and decoded in memory. It is not committed to the repository or written to diagnostic reports. The screenshots mask the editor text. Do not submit passwords, API keys, or confidential information. This repository is public, so avoid entering sensitive material into workflow inputs.
 
-The workflow does not save the generated WAV/MP3 file. It records the exact returned audio URL and uploads diagnostic screenshots and reports as a GitHub Actions artifact with 14-day retention. Audio bytes, when inspected, remain in memory and are not saved.
+The workflow does not save the generated WAV/MP3 file. It records the exact returned audio URL and uploads diagnostic screenshots and reports as a GitHub Actions artifact with 14-day retention. Any inspected audio bytes remain in memory and are not saved.
 
-The workflow is manual-only. Editing the code does not trigger a TTS generation and therefore does not spend generation quota.
+The workflow is manual-only. Editing code does not trigger TTS generation or spend generation quota.
 
 ## Run locally
 
