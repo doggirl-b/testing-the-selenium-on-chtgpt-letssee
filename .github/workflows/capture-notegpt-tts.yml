@@ -21,9 +21,10 @@ jobs:
   capture:
     name: Generate NoteGPT speech and inspect audio delivery
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       TARGET_URL: https://notegpt.io/text-to-speech
+      TEST_TEXT_LENGTH: "100000"
 
     steps:
       - name: Check out repository
