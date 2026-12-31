@@ -1,6 +1,6 @@
 """Sequential NoteGPT character ladder; abort as soon as the sign-in gate appears."""
 from __future__ import annotations
-import json, os, re, sys, time
+import base64, json, os, re, sys, time
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
@@ -15,6 +15,17 @@ STEP = 500
 START = 500
 WAIT_SECONDS = 60
 OUT = Path("notegpt/length-ladder")
+SCRIPT_B64 = os.getenv("NOTEGPT_INPUT_TEXT_B64", "")
+if not SCRIPT_B64:
+    raise ValueError("Supply the provided narration as NOTEGPT_INPUT_TEXT_B64.")
+try:
+    SOURCE_TEXT = base64.b64decode(SCRIPT_B64, validate=True).decode("utf-8")
+except (ValueError, UnicodeDecodeError) as exc:
+    raise ValueError("NOTEGPT_INPUT_TEXT_B64 must be valid base64 UTF-8.") from exc
+if len(SOURCE_TEXT) < MAX_CHARS:
+    raise ValueError(
+        f"Source narration has {len(SOURCE_TEXT)} characters, below the selected test maximum {MAX_CHARS}."
+    )
 if MAX_CHARS < START or MAX_CHARS > 5000 or MAX_CHARS % STEP:
     raise ValueError("MAX_CHARS must be a multiple of 500 between 500 and 5000.")
 LENGTHS = list(range(START, MAX_CHARS + 1, STEP))
@@ -63,13 +74,13 @@ def write_reports(report):
             f"| {a.get('http') or 'n/a'} | {a.get('api_code') or 'n/a'} | {a['result']} "
             f"| {a.get('audio_url') or ''} |"
         )
-    rows += ["", report.get("interpretation", ""), "", "Each successful generation may consume TTS quota. No audio files or input text are saved.", ""]
+    rows += ["", report.get("interpretation", ""), "", "Each successful generation may consume TTS quota. No audio files or source narration text are saved.", ""]
     (OUT / "report.md").write_text("\n".join(rows), encoding="utf-8")
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     report = {
-        "started_at_utc": utc_now(), "tested_lengths": LENGTHS, "attempts": [],
+        "started_at_utc": utc_now(), "tested_lengths": LENGTHS, "attempts": [], "input_source":"provided narration prefixes",
         "highest_successful_characters": None, "sign_in_prompt_visible": False,
         "ip_rotation": False, "audio_files_saved": False, "stop_reason": None,
     }
@@ -99,7 +110,7 @@ def main():
                         report["sign_in_prompt_visible"] = True
                         report["stop_reason"] = f"Sign-in/quota prompt appeared before {n} characters."
                         break
-                    text = build_test_text(n)
+                    text = SOURCE_TEXT[:n]
                     editor = get_editor(page)
                     editor.fill(text)
                     page.wait_for_timeout(250)
