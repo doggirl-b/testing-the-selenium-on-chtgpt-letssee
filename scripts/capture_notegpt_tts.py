@@ -190,6 +190,15 @@ def inspect_json(text: str) -> dict:
         result.update(format="non-JSON/invalid JSON", parse_error=str(exc))
         return result
     result["format"] = "JSON array" if isinstance(payload,list) else "JSON object/value"
+    result["api_code"] = payload.get("code") if isinstance(payload, dict) else None
+    result["api_message"] = payload.get("message") if isinstance(payload, dict) else None
+    data_object = payload.get("data") if isinstance(payload, dict) else None
+    result["conversation_id_present"] = bool(
+        isinstance(data_object, dict) and data_object.get("conversation_id")
+    )
+    result["audio_file_extension"] = None
+    if isinstance(data_object, dict) and isinstance(data_object.get("audio_url"), str):
+        result["audio_file_extension"] = Path(urlsplit(data_object["audio_url"]).path).suffix.lower() or None
     urls, embedded = set(), set()
     def walk(node, path="", depth=0):
         if depth>8: return
@@ -241,6 +250,107 @@ def inspect_media_responses(responses: list) -> list[dict]:
     return results
 
 
+
+def visible_controls(page) -> list[dict]:
+    """Return a privacy-safe inventory of visible buttons and editable controls."""
+    return page.evaluate("""() => {
+      const nodes = [...document.querySelectorAll('button,[role="button"],[contenteditable="true"],input,textarea')];
+      return nodes.map((el, index) => {
+        const r = el.getBoundingClientRect();
+        const st = getComputedStyle(el);
+        const visible = r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+        return {
+          index,
+          tag: el.tagName.toLowerCase(),
+          role: el.getAttribute('role'),
+          text: el.getAttribute('contenteditable') === 'true' ? '(editable text intentionally omitted)' : (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').trim().slice(0, 100),
+          aria_label: el.getAttribute('aria-label'),
+          title: el.getAttribute('title'),
+          placeholder: el.getAttribute('data-placeholder') || el.getAttribute('placeholder'),
+          visible,
+          disabled: Boolean(el.disabled),
+          x: Math.round(r.x), y: Math.round(r.y),
+          width: Math.round(r.width), height: Math.round(r.height)
+        };
+      }).filter(x => x.visible).slice(0, 100);
+    }""")
+
+
+def dismiss_promotion(page) -> dict:
+    """Try accessible close controls, then the small close button on the centered promo."""
+    result = {"attempted": True, "dismissed": False, "method": None, "controls_before": []}
+    result["controls_before"] = visible_controls(page)
+
+    selectors = [
+        'button[aria-label*="close" i]',
+        '[role="button"][aria-label*="close" i]',
+        'button[title*="close" i]',
+        '[data-slot*="close" i]',
+        '[role="dialog"] button[aria-label]',
+    ]
+    for selector in selectors:
+        locator = page.locator(selector)
+        try:
+            count = min(locator.count(), 5)
+        except Exception:
+            count = 0
+        for index in range(count):
+            candidate = locator.nth(index)
+            try:
+                if candidate.is_visible():
+                    candidate.click(timeout=2500, force=True)
+                    page.wait_for_timeout(500)
+                    result["dismissed"] = True
+                    result["method"] = f"selector:{selector}"
+                    return result
+            except Exception:
+                continue
+
+    # The observed NoteGPT promotion has a small round X at the top-right
+    # corner of a centered dialog. Find a small visible button in that region.
+    candidates = page.evaluate("""() => {
+      const nodes = [...document.querySelectorAll('button,[role="button"]')];
+      return nodes.map((el, index) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        return {index, x:r.x, y:r.y, w:r.width, h:r.height,
+                visible:r.width>0 && r.height>0 && s.visibility!=='hidden' && s.display!=='none',
+                text:(el.innerText || '').trim(),
+                aria:el.getAttribute('aria-label'),
+                title:el.getAttribute('title')};
+      }).filter(x => x.visible && x.w <= 70 && x.h <= 70 &&
+                     x.x > innerWidth * 0.58 && x.x < innerWidth * 0.82 &&
+                     x.y > 100 && x.y < innerHeight * 0.65);
+    }""")
+    if candidates:
+        target = min(
+            candidates,
+            key=lambda x: abs(x["x"] - page.viewport_size["width"] * 0.685)
+                          + abs(x["y"] - page.viewport_size["height"] * 0.30),
+        )
+        try:
+            page.locator('button,[role="button"]').nth(target["index"]).click(
+                timeout=3000, force=True
+            )
+            page.wait_for_timeout(500)
+            result["dismissed"] = True
+            result["method"] = "centered-promo-small-close-button"
+            return result
+        except Exception:
+            pass
+
+    try:
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(500)
+        result["method"] = "Escape"
+        # Mark as dismissed only if the promo dialog/overlay visibly changed.
+        result["dismissed"] = len(visible_controls(page)) != len(result["controls_before"])
+    except Exception:
+        pass
+
+    return result
+
+
 def write_reports(data: dict) -> None:
     OUT.mkdir(parents=True,exist_ok=True)
     JSON_REPORT.write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
@@ -252,6 +362,12 @@ def write_reports(data: dict) -> None:
         f"- Request: \x60{req.get('method','?')} {req.get('url','')}\x60",
         f"- HTTP status: \x60{resp.get('status','not received')}\x60",
         f"- Response type: \x60{resp.get('content_type','unknown')}\x60",
+        f"- API application code/message: \x60{resp.get('api_code','n/a')}\x60 / \x60{resp.get('api_message','n/a')}\x60",
+        f"- Returned audio extension: \x60{resp.get('audio_file_extension','unknown')}\x60",
+        f"- Conversation ID present: \x60{resp.get('conversation_id_present',False)}\x60 (value omitted)",
+        f"- API application code/message: \x60{resp.get('api_code','n/a')}\x60 / \x60{resp.get('api_message','n/a')}\x60",
+        f"- Returned audio extension: \x60{resp.get('audio_file_extension','unknown')}\x60",
+        f"- Conversation ID present: \x60{resp.get('conversation_id_present',False)}\x60 (value omitted)",
         f"- Audio URL candidates: \x60{len(resp.get('audio_urls',[]))}\x60",
         f"- Embedded audio candidates: \x60{len(resp.get('embedded_audio',[]))}\x60",
         f"- Follow-up media responses: \x60{len(data.get('media_responses',[]))}\x60",
@@ -301,27 +417,64 @@ def main() -> int:
             page_response=page.goto(TARGET_URL,wait_until="domcontentloaded",timeout=60_000)
             data["page"]={"final_url":safe_url(page.url),"title":page.title(),"http_status":page_response.status if page_response else None}
             page.wait_for_timeout(2000)
-            page.screenshot(path=str(PAGE_SHOT),full_page=True,animations="disabled")
+            page.screenshot(path=str(PAGE_SHOT),full_page=False,animations="disabled")
+            data["promotion_overlay"] = dismiss_promotion(page)
+            page.wait_for_timeout(1000)
+            page.screenshot(path=str(PAGE_SHOT),full_page=False,animations="disabled")
+
             editor=page.locator('[contenteditable="true"][data-placeholder="Input or paste text to generate a speech."]').first
-            editor.wait_for(state="visible",timeout=60_000)
+            try:
+                editor.wait_for(state="visible",timeout=30_000)
+            except PlaywrightTimeoutError:
+                text_tab = page.get_by_role("tab", name=re.compile(r"^Text$", re.I)).first
+                if text_tab.count() and text_tab.is_visible():
+                    text_tab.click(timeout=5000)
+                editor = page.locator('[contenteditable="true"][data-placeholder*="paste text"]').first
+                editor.wait_for(state="visible",timeout=30_000)
+
+            editor.scroll_into_view_if_needed(timeout=10_000)
             editor.fill(SAMPLE_TEXT)
-            page.wait_for_timeout(500)
-            page.screenshot(path=str(INPUT_SHOT),full_page=True,animations="disabled")
-            button=page.get_by_role("button",name="Generate Speech",exact=True).first
-            button.wait_for(state="visible",timeout=30_000)
-            if not button.is_enabled(): raise RuntimeError("Generate Speech is disabled after text entry.")
+            page.wait_for_timeout(700)
+            page.screenshot(path=str(INPUT_SHOT),full_page=False,animations="disabled",mask=[editor])
+
+            button=page.locator("button").filter(has_text=re.compile(r"Generate\s*Speech", re.I)).first
+            try:
+                button.wait_for(state="visible",timeout=20_000)
+            except PlaywrightTimeoutError:
+                label = page.get_by_text(re.compile(r"Generate\s*Speech", re.I)).first
+                if label.count():
+                    button = label.locator("xpath=ancestor::button[1]")
+                    button.wait_for(state="visible",timeout=10_000)
+                else:
+                    data["visible_controls_at_failure"] = visible_controls(page)
+                    raise RuntimeError(
+                        "Generate Speech control was not visible after dismissing the promotion and filling the editor. "
+                        + json.dumps(data["visible_controls_at_failure"][:30])
+                    )
+
+            button.scroll_into_view_if_needed(timeout=10_000)
+            if not button.is_enabled():
+                data["visible_controls_at_failure"] = visible_controls(page)
+                raise RuntimeError(
+                    "Generate Speech is disabled after text entry. Visible controls: "
+                    + json.dumps(data["visible_controls_at_failure"][:30])
+                )
             prior=page.evaluate("() => (window.__ngDiagCaptures || []).length")
             print("Clicking Generate Speech in NoteGPT UI…")
             button.click(timeout=20_000)
             page.wait_for_function("""n => { const a=window.__ngDiagCaptures||[]; return a.length>n && a[a.length-1].done===true; }""",arg=prior,timeout=GENERATE_TIMEOUT_MS)
             capture=page.evaluate("""() => { const a=window.__ngDiagCaptures||[]; if(!a.length)return null; const c=a[a.length-1]; return {request:c.request,started_at:c.started_at,response_at:c.response_at,finished_at:c.finished_at,status:c.status,status_text:c.status_text,ok:c.ok,content_type:c.content_type,content_length:c.content_length,body:c.body,body_bytes:c.body_bytes,clone_error:c.clone_error,fetch_error:c.fetch_error,done:c.done}; }""")
             if not capture: raise RuntimeError("No matching POST /api/v2/tts/generate was captured.")
+            page.evaluate("""() => {
+              const a = window.__ngDiagCaptures || [];
+              if (a.length) a[a.length - 1].body = null;
+            }""")
             try:
                 page.wait_for_function("""() => [...document.querySelectorAll('audio,video')].some(e => Boolean(e.currentSrc||e.getAttribute('src')) || e.readyState>=1)""",timeout=MEDIA_WAIT_MS)
             except PlaywrightTimeoutError:
                 data["notes"].append("No audio player source or loaded media metadata appeared during the media-settle window.")
             page.wait_for_timeout(1500)
-            page.screenshot(path=str(RESULT_SHOT),full_page=True,animations="disabled")
+            page.screenshot(path=str(RESULT_SHOT),full_page=False,animations="disabled",mask=[editor])
             raw=capture.get("body") or ""
             ct=(capture.get("content_type") or "").lower()
             response={"status":capture.get("status"),"status_text":capture.get("status_text"),"ok":capture.get("ok"),"content_type":capture.get("content_type"),"content_length_header":capture.get("content_length"),"body_bytes":capture.get("body_bytes",len(raw.encode())),"clone_error":capture.get("clone_error"),"fetch_error":capture.get("fetch_error"),"audio_urls":[],"embedded_audio":[],"schema":[],"status_fields":{},"parse_error":None}
@@ -342,19 +495,22 @@ def main() -> int:
             checked_media=inspect_media_responses(media_responses)
             data["generation_request"]={"matched":True,**(capture.get("request") or {}),"started_at":capture.get("started_at"),"response_at":capture.get("response_at"),"finished_at":capture.get("finished_at"),"done":capture.get("done")}
             data["generation_response"]=response; data["audio_elements"]=audio_elements; data["audio_blobs"]=blobs
+            data["visible_controls_after_generation"] = visible_controls(page)
             data["media_responses"]=checked_media; data["media_resource_entries"]=resources; data["failed_media_requests"]=failed_media
             data["notes"] += [
                 "Speech generation was triggered by filling the visible editor and clicking Generate Speech.",
                 "The page-owned POST /api/v2/tts/generate response was cloned and read in the background; its original Response was returned unchanged.",
                 "The exact story text and sign value were excluded from the report; URL query parameters were removed.",
+                "NoteGPT success envelopes are checked for data.audio_url; an audio_url is treated as evidence of an established generated-file location, not proof that the player has fetched it.",
                 "No audio file was created. Any response/media bytes inspected stayed temporarily in memory.",
             ]
-            audio_evidence=bool(response["embedded_audio"] or checked_media or blobs or any(x.get("src") or x.get("current_src") or x.get("duration_seconds") is not None for x in audio_elements))
+            audio_evidence=bool(response["audio_urls"] or response["embedded_audio"] or checked_media or blobs or any(x.get("src") or x.get("current_src") or x.get("duration_seconds") is not None for x in audio_elements))
             if capture.get("fetch_error"): conclusion=f"The page-owned generation fetch failed before an HTTP response: {capture['fetch_error']}"
             elif not capture.get("ok"): conclusion=f"NoteGPT's generation endpoint returned HTTP {capture.get('status')}; generation did not report success."
             elif response["embedded_audio"]: conclusion="Audio-like bytes or base64 audio were found in the generation response itself; their structure was inspected in memory."
-            elif response["audio_urls"] and (checked_media or audio_elements): conclusion="The JSON response contains an audio URL candidate and follow-up media/player evidence was observed. The audio delivery path is established."
-            elif response["audio_urls"]: conclusion="The generation JSON exposed a candidate audio URL, but no follow-up media request or player source confirmed that the page consumed it. The delivery path is not yet fully established."
+            elif response["audio_urls"] and checked_media: conclusion="NoteGPT returned an audio URL in its generation JSON and the browser subsequently fetched a media response. The media body was inspected in memory; no audio file was saved."
+            elif response["audio_urls"] and audio_elements: conclusion="NoteGPT returned an audio URL and the page exposed an audio player/source. The generation-to-player path is established, though a media response body may not have been captured in this run."
+            elif response["audio_urls"]: conclusion=f"NoteGPT returned an audio URL in the generation JSON (application code {response.get('api_code')}, message {response.get('api_message')}, file type {response.get('audio_file_extension')}). The service-side audio address is established; this run did not yet confirm a corresponding browser media fetch or assigned player source."
             elif checked_media or blobs: conclusion="Follow-up audio media or an audio Blob was observed after generation. Its MIME type, size, and recognizable signature were inspected in memory."
             elif any(x.get("src") or x.get("current_src") or x.get("duration_seconds") is not None for x in audio_elements): conclusion="The page's audio player has a source or duration, confirming that NoteGPT associated media with its player; no media body was available for signature inspection."
             else: conclusion="The generation endpoint responded successfully, but this run did not establish how the resulting audio is delivered to the player."
