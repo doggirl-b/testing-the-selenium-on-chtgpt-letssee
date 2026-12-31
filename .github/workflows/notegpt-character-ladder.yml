@@ -14,9 +14,10 @@ on:
       max_characters:
         description: "Highest length to test. Attempts run at 500-character steps, stopping at the first sign-in prompt."
         required: true
-        default: "5000"
+        default: "1500"
         type: choice
         options:
+          - "1500"
           - "1000"
           - "2000"
           - "3000"
