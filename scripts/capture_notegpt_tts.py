@@ -33,7 +33,14 @@ MAX_MEDIA_BYTES = 64 * 1024 * 1024
 # A script can be supplied through NOTEGPT_INPUT_TEXT. It is kept in memory
 # only and is never written into diagnostic reports or screenshots.
 MAX_TEXT_CHARACTERS = 100_000
-CUSTOM_INPUT_TEXT = os.getenv("NOTEGPT_INPUT_TEXT")
+CUSTOM_INPUT_TEXT_B64 = os.getenv("NOTEGPT_INPUT_TEXT_B64")
+if CUSTOM_INPUT_TEXT_B64 is not None:
+    try:
+        CUSTOM_INPUT_TEXT = base64.b64decode(CUSTOM_INPUT_TEXT_B64, validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("NOTEGPT_INPUT_TEXT_B64 must be valid base64-encoded UTF-8 text.") from exc
+else:
+    CUSTOM_INPUT_TEXT = os.getenv("NOTEGPT_INPUT_TEXT")
 TEST_TEXT_LENGTH = int(os.getenv("TEST_TEXT_LENGTH", "572"))
 
 if not 1 <= TEST_TEXT_LENGTH <= MAX_TEXT_CHARACTERS:
