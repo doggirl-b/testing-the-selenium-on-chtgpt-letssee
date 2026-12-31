@@ -1,4 +1,9 @@
-"""Capture ElevenLabs TTS demo, intercept its audio response, and rebuild the MP3."""
+"""Capture ElevenLabs TTS through the page's own fetch() call.
+
+The fetch interceptor intentionally mirrors the supplied Tampermonkey script:
+it lets the original request run unchanged, clones only the matching response,
+reads the clone in the background, and returns the original Response to ElevenLabs.
+"""
 
 from __future__ import annotations
 
@@ -25,35 +30,69 @@ METADATA_PATH = SCREENSHOT_DIR / "latest.json"
 
 VIEWPORT = {"width": 1440, "height": 1200}
 REQUEST_TIMEOUT_MS = 180_000
-ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
 SENTINEL = "You can cut this sentence."
 PADDING_MS = 150
 
+# This runs at document start, before the ElevenLabs app makes its fetch calls.
+# It deliberately does NOT alter request URLs, headers, bodies, or responses.
+FETCH_INTERCEPTOR = r"""
+(() => {
+    if (window.__elevenLabsTtsFetchInterceptorInstalled) return;
+    window.__elevenLabsTtsFetchInterceptorInstalled = true;
+    window.__elevenLabsTtsCaptures = [];
 
-def is_tts_stream_url(url: str) -> bool:
-    """Match the same TTS stream endpoint identified by the Tampermonkey script."""
-    return (
-        "/v1/text-to-speech/" in url
-        and "/stream/with-timestamps/" in url
-    )
+    const originalFetch = window.fetch;
 
+    window.fetch = async function (...args) {
+        // Run the site's own request exactly as it normally would.
+        const response = await originalFetch.apply(this, args);
 
-def is_tts_stream_response(response) -> bool:
-    return is_tts_stream_url(response.url)
+        const input = args[0];
+        const requestUrl = typeof input === "string"
+            ? input
+            : (input && typeof input.url === "string" ? input.url : "");
 
+        // Match the same two URL fragments used in the supplied userscript.
+        if (
+            requestUrl.includes("/v1/text-to-speech/") &&
+            requestUrl.includes("/stream/with-timestamps/")
+        ) {
+            const capture = {
+                method: (input && input.method) || (args[1] && args[1].method) || "GET",
+                url: requestUrl,
+                status: response.status,
+                ok: response.ok,
+                contentType: response.headers.get("content-type"),
+                startedAt: new Date().toISOString(),
+                done: false,
+                body: null,
+                error: null
+            };
 
-def attach_optional_api_key(route) -> None:
-    """Use the repository secret only for the matching ElevenLabs TTS request."""
-    if is_tts_stream_url(route.request.url):
-        headers = dict(route.request.headers)
-        headers["xi-api-key"] = ELEVENLABS_API_KEY
-        route.continue_(headers=headers)
-    else:
-        route.continue_()
+            window.__elevenLabsTtsCaptures.push(capture);
+
+            // Clone and consume in the background. Return the untouched original
+            // response immediately so normal page playback is not delayed.
+            (async () => {
+                try {
+                    capture.body = await response.clone().text();
+                } catch (error) {
+                    capture.error = String(error);
+                } finally {
+                    capture.done = true;
+                    capture.finishedAt = new Date().toISOString();
+                }
+            })();
+        }
+
+        return response;
+    };
+})();
+"""
 
 
 def sanitized_request_url(url: str) -> str:
-    """Keep the host and path, but avoid persisting query-string tokens."""
+    """Persist the request path without query-string tokens."""
     parsed = urlsplit(url)
     return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
 
@@ -62,10 +101,9 @@ def parse_stream_chunks(payload: bytes) -> list[dict]:
     """Parse concatenated JSON objects, newline-delimited JSON, or a JSON array."""
     text = payload.decode("utf-8-sig").strip()
     if not text:
-        raise ValueError("The TTS response body was empty.")
+        raise ValueError("The intercepted TTS response body was empty.")
 
-    # Support Server-Sent Events as well as the concatenated JSON used by the
-    # Tampermonkey script. Remove SSE 'data:' prefixes without changing JSON.
+    # Support SSE data lines as well as concatenated JSON objects.
     if any(line.lstrip().startswith("data:") for line in text.splitlines()):
         text = "\n".join(
             line.lstrip()[5:].lstrip() if line.lstrip().startswith("data:") else line
@@ -104,7 +142,7 @@ def parse_stream_chunks(payload: bytes) -> list[dict]:
 
 
 def merge_audio_chunks(chunks: list[dict]) -> tuple[bytes, int]:
-    """Decode and concatenate the audio_base64 payload from every response chunk."""
+    """Decode and concatenate every audio_base64 payload."""
     audio_parts: list[bytes] = []
 
     for chunk in chunks:
@@ -117,13 +155,13 @@ def merge_audio_chunks(chunks: list[dict]) -> tuple[bytes, int]:
             audio_parts.append(base64.b64decode(encoded))
 
     if not audio_parts:
-        raise ValueError("No audio_base64 fields were found in the TTS response.")
+        raise ValueError("No audio_base64 fields were found in the intercepted response.")
 
     return b"".join(audio_parts), len(audio_parts)
 
 
 def find_sentinel_end_ms(chunks: list[dict]) -> int:
-    """Find the sentinel end time using the alignment fields from the userscript."""
+    """Find the sentinel end time using the userscript's alignment fields."""
     all_chars: list[dict] = []
 
     for chunk in chunks:
@@ -161,7 +199,7 @@ def find_sentinel_end_ms(chunks: list[dict]) -> int:
 
 
 def trim_mp3_at_ms(audio: bytes, trim_ms: int) -> bytes:
-    """Apply the same approximate MP3 frame trim used by the Tampermonkey script."""
+    """Apply the same approximate MP3 frame trim as the supplied userscript."""
     if trim_ms <= 0 or not audio:
         return audio
 
@@ -201,12 +239,14 @@ def main() -> int:
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
-    request_events: list[dict] = []
-    tts_response = None
-    response_body = None
+    observed_requests: list[dict] = []
+    captured_fetch: dict | None = None
+    response_body: bytes | None = None
+
     base_metadata = {
         "requested_url": TARGET_URL,
         "browser": "Chromium (headless)",
+        "capture_method": "document-start window.fetch interceptor; cloned response read in background",
         "viewport": VIEWPORT,
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
         "homepage_screenshot": str(HOMEPAGE_SCREENSHOT),
@@ -223,20 +263,7 @@ def main() -> int:
             locale="en-US",
             color_scheme="light",
         )
-
-        if ELEVENLABS_API_KEY:
-            page.route("https://api.elevenlabs.io/**", attach_optional_api_key)
-
-        page.on(
-            "request",
-            lambda request: request_events.append({
-                "method": request.method,
-                "url": sanitized_request_url(request.url),
-            }) if (
-                "/v1/text-to-speech/" in request.url
-                and "/stream/with-timestamps/" in request.url
-            ) else None,
-        )
+        page.add_init_script(script=FETCH_INTERCEPTOR)
 
         try:
             response = page.goto(
@@ -281,24 +308,50 @@ def main() -> int:
                 animations="disabled",
             )
 
-            # Arm the response waiter BEFORE clicking Play. The endpoint can
-            # respond quickly or take considerably longer while ElevenLabs
-            # generates the audio, so we wait up to three minutes.
             play_button = page.locator('button[aria-label="Play"]:visible').first
             play_button.wait_for(state="visible", timeout=30_000)
             if not play_button.is_enabled():
                 raise RuntimeError("The Text to Speech Play button is visible but disabled.")
 
-            print("Clicking Play and waiting for the ElevenLabs TTS stream response…")
-            with page.expect_response(
-                is_tts_stream_response,
+            # Record how many matching fetches existed before Play so we wait
+            # for the new page-owned fetch, not an earlier unrelated request.
+            prior_count = page.evaluate(
+                "() => (window.__elevenLabsTtsCaptures || []).length"
+            )
+
+            print("Clicking Play; waiting for the page's fetch interceptor to receive the JSON response…")
+            play_button.click(timeout=15_000)
+
+            # The site can take time to generate speech. The background clone
+            # marks done only after the complete response body has been read.
+            page.wait_for_function(
+                """(priorCount) => {
+                    const captures = window.__elevenLabsTtsCaptures || [];
+                    return captures.length > priorCount && captures[captures.length - 1].done;
+                }""",
+                arg=prior_count,
                 timeout=REQUEST_TIMEOUT_MS,
-            ) as response_info:
-                play_button.click(timeout=15_000)
+            )
 
-            tts_response = response_info.value
+            captured_fetch = page.evaluate(
+                """() => {
+                    const captures = window.__elevenLabsTtsCaptures || [];
+                    return captures.length ? captures[captures.length - 1] : null;
+                }"""
+            )
+            if not captured_fetch:
+                raise RuntimeError("The page interceptor completed without a TTS capture.")
 
-            # Capture the visible state after Play has been pressed.
+            observed_requests = [
+                {
+                    "method": item.get("method"),
+                    "url": sanitized_request_url(item.get("url", "")),
+                    "status": item.get("status"),
+                    "done": item.get("done"),
+                }
+                for item in page.evaluate("() => window.__elevenLabsTtsCaptures || []")
+            ]
+
             page.screenshot(
                 path=str(PLAY_SCREENSHOT),
                 full_page=False,
@@ -306,20 +359,38 @@ def main() -> int:
             )
 
             print(
-                "Matched TTS response:",
-                tts_response.status,
-                sanitized_request_url(tts_response.url),
+                "Page fetch interceptor captured:",
+                captured_fetch.get("status"),
+                sanitized_request_url(captured_fetch.get("url", "")),
             )
 
-            # body() waits for the streamed response to finish, including error
-            # payloads, so diagnostics can distinguish missing credentials,
-            # invalid voice IDs, and other API-side failures.
-            response_body = tts_response.body()
-            if not tts_response.ok:
-                error_body = response_body.decode("utf-8", errors="replace")[:2000]
+            response_text = captured_fetch.get("body") or ""
+            response_body = response_text.encode("utf-8")
+
+            network_capture = {
+                "capture_method": "window.fetch wrapper; original response returned untouched",
+                "matched": True,
+                "method": captured_fetch.get("method"),
+                "url": sanitized_request_url(captured_fetch.get("url", "")),
+                "http_status": captured_fetch.get("status"),
+                "ok": captured_fetch.get("ok"),
+                "content_type": captured_fetch.get("contentType"),
+                "response_bytes": len(response_body),
+                "started_at": captured_fetch.get("startedAt"),
+                "finished_at": captured_fetch.get("finishedAt"),
+                "clone_read_error": captured_fetch.get("error"),
+            }
+
+            if not captured_fetch.get("ok"):
+                try:
+                    error_payload = json.loads(response_text)
+                except json.JSONDecodeError:
+                    error_payload = response_text[:2000]
+                network_capture["response_error"] = error_payload
                 raise RuntimeError(
-                    f"The TTS stream returned HTTP {tts_response.status}: {error_body}"
+                    f"The page's TTS fetch returned HTTP {captured_fetch.get('status')}."
                 )
+
             chunks = parse_stream_chunks(response_body)
             merged_audio, audio_chunk_count = merge_audio_chunks(chunks)
             cut_ms = find_sentinel_end_ms(chunks)
@@ -337,19 +408,7 @@ def main() -> int:
                     "tab_selected": True,
                     "play_clicked": True,
                 },
-                "network_capture": {
-                    "matched": True,
-                    "method": tts_response.request.method,
-                    "url": sanitized_request_url(tts_response.url),
-                    "http_status": tts_response.status,
-                    "content_type": tts_response.headers.get("content-type"),
-                    "response_bytes": len(response_body),
-                    "request_count": len(request_events),
-                    "request_header_presence": {
-                        name: name in tts_response.request.headers
-                        for name in ("authorization", "xi-api-key", "cookie", "origin", "referer")
-                    },
-                },
+                "network_capture": network_capture,
                 "audio": {
                     "response_chunks": len(chunks),
                     "audio_chunks": audio_chunk_count,
@@ -360,36 +419,31 @@ def main() -> int:
                     "sentinel_found": cut_ms > 0,
                     "file": str(AUDIO_PATH),
                 },
-                "observed_tts_requests": request_events,
+                "observed_tts_requests": observed_requests,
             }
             write_metadata(metadata)
             print(json.dumps(metadata, indent=2))
-
-            if status_code is not None and status_code >= 400:
-                print(f"WARNING: Homepage returned HTTP {status_code}.")
 
         except Exception as exc:
             error_metadata = {
                 **base_metadata,
                 "error": str(exc),
-                "observed_tts_requests": request_events,
+                "observed_tts_requests": observed_requests,
                 "captured_at_utc": datetime.now(timezone.utc).isoformat(),
             }
-            if tts_response is not None:
-                request_headers = tts_response.request.headers
+            if captured_fetch is not None:
                 error_metadata["network_capture"] = {
+                    "capture_method": "window.fetch wrapper; original response returned untouched",
                     "matched": True,
-                    "method": tts_response.request.method,
-                    "url": sanitized_request_url(tts_response.url),
-                    "http_status": tts_response.status,
-                    "content_type": tts_response.headers.get("content-type"),
-                    "request_header_presence": {
-                        name: name in request_headers
-                        for name in ("authorization", "xi-api-key", "cookie", "origin", "referer")
-                    },
+                    "method": captured_fetch.get("method"),
+                    "url": sanitized_request_url(captured_fetch.get("url", "")),
+                    "http_status": captured_fetch.get("status"),
+                    "ok": captured_fetch.get("ok"),
+                    "content_type": captured_fetch.get("contentType"),
+                    "response_bytes": len(response_body) if response_body else 0,
+                    "clone_read_error": captured_fetch.get("error"),
                     "response_error_body": (
-                        response_body.decode("utf-8", errors="replace")[:2000]
-                        if response_body is not None else None
+                        (response_body or b"").decode("utf-8", errors="replace")[:2000]
                     ),
                 }
             try:

@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 15
     env:
       TARGET_URL: https://elevenlabs.io/
-      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
 
     steps:
       - name: Check out repository

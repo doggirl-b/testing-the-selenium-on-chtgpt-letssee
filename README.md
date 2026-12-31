@@ -13,19 +13,17 @@ A GitHub Actions project that opens the [ElevenLabs homepage](https://elevenlabs
 ## How the audio capture works
 
 1. Playwright opens `https://elevenlabs.io/` and selects the accessible tab named `Text to Speech`.
-2. It waits for the visible `button[aria-label="Play"]` and arms a network-response waiter before clicking it.
-3. It waits up to three minutes for a response whose URL contains both `/v1/text-to-speech/` and `/stream/with-timestamps/`.
-4. It reads the completed response body, parses the streamed JSON chunks, decodes every `audio_base64` value, and concatenates the audio bytes.
+2. A document-start script wraps the page's own `window.fetch`, matching the two URL fragments used by the supplied Tampermonkey script.
+3. After clicking `button[aria-label="Play"]`, it waits up to three minutes for that page-owned fetch to return and for the background read of its cloned response to finish.
+4. The original response is returned untouched to the ElevenLabs page. The cloned JSON body is passed to Python, parsed into chunks, and every `audio_base64` value is decoded and concatenated.
 5. It looks for the sentinel phrase `You can cut this sentence.` in the alignment data. When found, it applies the same approximate MP3 trim and 150 ms padding as the supplied Tampermonkey script. When the phrase or alignment is absent, it keeps the complete audio.
 6. It saves the reconstructed MP3 and metadata, including the matched request path, response status, chunk counts, and trim details.
 
-The query string is omitted from the stored request URL to avoid persisting request tokens. Request bodies and generated text are not stored. If you configure the optional `ELEVENLABS_API_KEY` repository secret, the workflow adds it only to the matching ElevenLabs TTS API request. Secret values are never written to logs or metadata. When a request fails, the response error body and whether authentication-related headers were present are saved for diagnosis.
+The interceptor does not create a second API request or modify the request URL, headers, or body. It observes the page's own fetch and reads a clone of its response in the background, just like the supplied Tampermonkey script. The original response is returned to the page without waiting for the clone to finish. Query strings are omitted from saved metadata to avoid persisting transient tokens.
 
-### Current ElevenLabs access note
+### Network response note
 
-The latest browser run successfully clicked **Play** and matched the expected endpoint, but ElevenLabs returned `401 detected_unusual_activity` for its anonymous Free Tier request and stated that Free Tier access had been disabled. Consequently, no MP3 was produced by that run.
-
-To try authenticated API access, add a key from an eligible paid ElevenLabs account as a repository Actions secret named `ELEVENLABS_API_KEY`. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**. Do not paste the key into source code or commit it. The workflow will attach the key only to the matching TTS request.
+An earlier Playwright response-listener attempt observed an HTTP 401 response. The current implementation no longer makes or modifies an API request: it mirrors the userscript's `window.fetch` interception and captures the JSON body returned to the page. If ElevenLabs itself returns an error response, the diagnostic JSON records that response and no MP3 is fabricated.
 
 ## Run it
 
